@@ -33,6 +33,12 @@ Native scope batch apply quarantines Python lower-state mirror replay by
 default. Set `ASTICHI_NATIVE_SCOPE_MIRROR_REPLAY=1` to restore the compatibility
 slow path (counter `python_scope_mirror_replay`).
 
+Native batch resolve can cache literal selectors for repeated hole and binding
+targets (`native_resolve_target_cache_hit`, `native_resolve_target_cache_miss`,
+`native_resolve_target_cache_store`). Missing `owner_match` is treated as an
+empty owner path. Set `ASTICHI_NATIVE_RESOLVE_TARGET_CACHE=0` to disable the
+experiment.
+
 The generated-AST cache probe exercises the opt-in builder cache and reports
 cold, warm in-process, warm disk, unparse, and compile timings:
 

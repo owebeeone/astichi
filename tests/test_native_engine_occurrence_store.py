@@ -741,6 +741,8 @@ def test_native_scope_apply_batch_keeps_parameter_holes_additive(
         "visible": True,
     }
     assert counts["native_scope_batch_engine"] == 1
+    assert counts["native_resolve_target_cache_hit"] == 1
+    assert counts["native_resolve_target_cache_miss"] == 1
     assert counts.get("native_candidate_query_composable", 0) == 0
 
 

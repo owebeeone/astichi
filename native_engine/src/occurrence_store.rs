@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::env;
 
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyDict, PyList, PyModule};
@@ -158,6 +159,14 @@ impl NativeTemplateRecord {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct ResolveTargetCacheKey {
+    name: String,
+    build_match: Vec<String>,
+    owner_match: Vec<String>,
+    kinds_key: String,
+}
+
 #[derive(Clone)]
 pub struct NativeAssemblyState {
     occurrences: Vec<NativeOccurrence>,
@@ -166,6 +175,10 @@ pub struct NativeAssemblyState {
     indexes: NativeIndexes,
     satisfied_records: BTreeSet<RecordKey>,
     dead_records: BTreeSet<RecordKey>,
+    resolve_target_cache: BTreeMap<ResolveTargetCacheKey, RecordKey>,
+    resolve_target_cache_hits: usize,
+    resolve_target_cache_misses: usize,
+    resolve_target_cache_stores: usize,
 }
 
 impl NativeAssemblyState {
@@ -177,7 +190,22 @@ impl NativeAssemblyState {
             indexes: NativeIndexes::default(),
             satisfied_records: BTreeSet::new(),
             dead_records: BTreeSet::new(),
+            resolve_target_cache: BTreeMap::new(),
+            resolve_target_cache_hits: 0,
+            resolve_target_cache_misses: 0,
+            resolve_target_cache_stores: 0,
         }
+    }
+
+    fn reset_resolve_target_cache_stats(&mut self) {
+        self.resolve_target_cache_hits = 0;
+        self.resolve_target_cache_misses = 0;
+        self.resolve_target_cache_stores = 0;
+    }
+
+    fn invalidate_resolve_target_cache_for_record(&mut self, record_key: RecordKey) {
+        self.resolve_target_cache
+            .retain(|_, cached| *cached != record_key);
     }
 
     pub(crate) fn occurrence(&self, index: usize) -> PyResult<&NativeOccurrence> {
@@ -1070,14 +1098,15 @@ fn assembly_state_apply_request_batch(
     engine.ensure_open()?;
     ensure_owner(engine.owner_id(), state.owner_id)?;
     let requests = parse_batch_requests(&engine, requests)?;
+    {
+        let state_ref = engine.state_mut(state.index)?;
+        state_ref.reset_resolve_target_cache_stats();
+    }
     let mut candidate_count = 0_usize;
     let events = PyList::empty(py);
 
     for (request_index, request) in requests.iter().enumerate() {
-        let selected = {
-            let state_ref = engine.state(state.index)?;
-            resolve_batch_request(&engine, state_ref, request)?
-        };
+        let selected = resolve_batch_request(&mut engine, state.index, request)?;
         candidate_count += selected.candidate_count;
         let event = apply_resolved_batch_request(
             py,
@@ -1090,9 +1119,20 @@ fn assembly_state_apply_request_batch(
         events.append(event)?;
     }
 
+    let (cache_hits, cache_misses, cache_stores) = {
+        let state_ref = engine.state(state.index)?;
+        (
+            state_ref.resolve_target_cache_hits,
+            state_ref.resolve_target_cache_misses,
+            state_ref.resolve_target_cache_stores,
+        )
+    };
     let summary = PyDict::new(py);
     summary.set_item("candidate_count", candidate_count)?;
     summary.set_item("request_count", requests.len())?;
+    summary.set_item("resolve_target_cache_hit", cache_hits)?;
+    summary.set_item("resolve_target_cache_miss", cache_misses)?;
+    summary.set_item("resolve_target_cache_store", cache_stores)?;
     let result = PyDict::new(py);
     result.set_item("events", events)?;
     result.set_item("diagnostic_summary", summary)?;
@@ -1212,83 +1252,257 @@ fn parse_batch_request(
     })
 }
 
-fn resolve_batch_request(
+fn resolve_target_cache_enabled() -> bool {
+    match env::var("ASTICHI_NATIVE_RESOLVE_TARGET_CACHE") {
+        Ok(value) => !matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "0" | "false" | "no" | "off"
+        ),
+        Err(_) => true,
+    }
+}
+
+fn is_literal_path_selector(selector: &[String]) -> bool {
+    selector.iter().all(|part| {
+        !matches!(part.as_str(), "." | "?" | "*" | "+") && !part.is_empty()
+    })
+}
+
+fn resolve_target_cache_key(query: &CandidateQueryRequest) -> Option<ResolveTargetCacheKey> {
+    if !resolve_target_cache_enabled() {
+        return None;
+    }
+    if !query.identifier_bindings.is_empty() {
+        return None;
+    }
+    let name = query.name.as_ref()?;
+    let build_match = query.build_match.as_ref()?;
+    let owner_match = query.owner_match.as_deref().unwrap_or(&[]);
+    if !is_literal_path_selector(build_match) || !is_literal_path_selector(owner_match) {
+        return None;
+    }
+    let mut kinds = query.target_inventory_kinds.clone();
+    kinds.sort();
+    Some(ResolveTargetCacheKey {
+        name: name.clone(),
+        build_match: build_match.clone(),
+        owner_match: owner_match.to_vec(),
+        kinds_key: kinds.join("\x1f"),
+    })
+}
+
+fn peek_cached_target_record(
+    state: &NativeAssemblyState,
+    query: &CandidateQueryRequest,
+) -> PyResult<Option<RecordKey>> {
+    let Some(cache_key) = resolve_target_cache_key(query) else {
+        return Ok(None);
+    };
+    let Some(record_key) = state.resolve_target_cache.get(&cache_key).copied() else {
+        return Ok(None);
+    };
+    if record_is_visible(state, record_key)? {
+        return Ok(Some(record_key));
+    }
+    Ok(None)
+}
+
+fn remove_stale_cached_target_record(
+    state: &mut NativeAssemblyState,
+    query: &CandidateQueryRequest,
+) {
+    let Some(cache_key) = resolve_target_cache_key(query) else {
+        return;
+    };
+    let Some(record_key) = state.resolve_target_cache.get(&cache_key).copied() else {
+        return;
+    };
+    if record_is_visible(state, record_key).unwrap_or(false) {
+        return;
+    }
+    state.resolve_target_cache.remove(&cache_key);
+}
+
+fn store_cached_target_record(
+    state: &mut NativeAssemblyState,
+    query: &CandidateQueryRequest,
+    record_key: RecordKey,
+) {
+    if let Some(cache_key) = resolve_target_cache_key(query) {
+        state.resolve_target_cache.insert(cache_key, record_key);
+    }
+}
+
+fn compatible_production_record_indexes(
     engine: &EngineHandle,
     state: &NativeAssemblyState,
+    source_template_index: usize,
+    target_record: RecordKey,
+) -> PyResult<Vec<usize>> {
+    let surface_bundle = engine
+        .surface_bundle()
+        .ok_or_else(|| crate::errors::schema_error("surface bundle has not been registered"))?;
+    let source_template = engine.template(source_template_index)?;
+    let target_record_meta = template_record_for_key(engine, state, target_record)?;
+    let mut compatible_productions = Vec::new();
+    for (production_index, production_record) in source_template.records().iter().enumerate() {
+        if !production_record.inventory_kind.starts_with("production.") {
+            continue;
+        }
+        if native_production_satisfies_target(surface_bundle, target_record_meta, production_record)
+        {
+            compatible_productions.push(production_index);
+        }
+    }
+    Ok(compatible_productions)
+}
+
+fn resolve_batch_request(
+    engine: &mut EngineHandle,
+    state_index: usize,
     request: &BatchRequest,
 ) -> PyResult<BatchSelection> {
     match &request.resource {
         BatchResource::Composable {
             source_template_index,
             ..
-        } => {
-            let query = CandidateQueryRequest {
-                name: request.name.clone(),
-                build_match: request.build_match.clone(),
-                owner_match: request.owner_match.clone(),
-                target_inventory_kinds: lower_hole_inventory_kinds(),
-                identifier_bindings: BTreeMap::new(),
-            };
-            let candidates =
-                query_composable_candidate_keys(engine, state, *source_template_index, &query)?;
-            let selected = select_composable_batch_candidate(
-                engine,
-                state,
-                &query,
-                &candidates,
-                request.allow_equivalent_demand_sites,
-            )?;
-            Ok(BatchSelection {
-                target_record: selected.target_record,
-                candidate_count: candidates.len(),
-                production_records: selected.production_records,
-            })
-        }
-        BatchResource::External { .. } => {
-            let query = CandidateQueryRequest {
-                name: request.name.clone(),
-                build_match: request.build_match.clone(),
-                owner_match: request.owner_match.clone(),
-                target_inventory_kinds: vec!["external.bind".to_string()],
-                identifier_bindings: BTreeMap::new(),
-            };
-            let candidates = query_demand_candidate_keys(engine, state, &query)?;
-            let selected = select_demand_batch_candidate(
-                engine,
-                state,
-                &query,
-                &candidates,
-                request.allow_equivalent_demand_sites,
-            )?;
-            Ok(BatchSelection {
-                target_record: selected,
-                candidate_count: candidates.len(),
-                production_records: Vec::new(),
-            })
-        }
-        BatchResource::Identifier { .. } => {
-            let query = CandidateQueryRequest {
-                name: request.name.clone(),
-                build_match: request.build_match.clone(),
-                owner_match: request.owner_match.clone(),
-                target_inventory_kinds: vec!["identifier.demand".to_string()],
-                identifier_bindings: BTreeMap::new(),
-            };
-            let candidates = query_demand_candidate_keys(engine, state, &query)?;
-            let selected = select_demand_batch_candidate(
-                engine,
-                state,
-                &query,
-                &candidates,
-                request.allow_equivalent_demand_sites,
-            )?;
-            Ok(BatchSelection {
-                target_record: selected,
-                candidate_count: candidates.len(),
-                production_records: Vec::new(),
-            })
-        }
+        } => resolve_composable_batch_request(
+            engine,
+            state_index,
+            request,
+            *source_template_index,
+        ),
+        BatchResource::External { .. } => resolve_demand_batch_request(
+            engine,
+            state_index,
+            request,
+            vec!["external.bind".to_string()],
+        ),
+        BatchResource::Identifier { .. } => resolve_demand_batch_request(
+            engine,
+            state_index,
+            request,
+            vec!["identifier.demand".to_string()],
+        ),
     }
+}
+
+fn resolve_composable_batch_request(
+    engine: &mut EngineHandle,
+    state_index: usize,
+    request: &BatchRequest,
+    source_template_index: usize,
+) -> PyResult<BatchSelection> {
+    let query = CandidateQueryRequest {
+        name: request.name.clone(),
+        build_match: request.build_match.clone(),
+        owner_match: request.owner_match.clone(),
+        target_inventory_kinds: lower_hole_inventory_kinds(),
+        identifier_bindings: BTreeMap::new(),
+    };
+    if let Some(target_record) = {
+        let state = engine.state(state_index)?;
+        peek_cached_target_record(state, &query)?
+    } {
+        let production_records = {
+            let state = engine.state(state_index)?;
+            compatible_production_record_indexes(
+                engine,
+                state,
+                source_template_index,
+                target_record,
+            )?
+        };
+        let state = engine.state_mut(state_index)?;
+        state.resolve_target_cache_hits += 1;
+        return Ok(BatchSelection {
+            target_record,
+            candidate_count: 1,
+            production_records,
+        });
+    }
+    {
+        let state = engine.state_mut(state_index)?;
+        remove_stale_cached_target_record(state, &query);
+    }
+    let selection = {
+        let state = engine.state(state_index)?;
+        let candidates =
+            query_composable_candidate_keys(engine, state, source_template_index, &query)?;
+        let selected = select_composable_batch_candidate(
+            engine,
+            state,
+            &query,
+            &candidates,
+            request.allow_equivalent_demand_sites,
+        )?;
+        BatchSelection {
+            target_record: selected.target_record,
+            candidate_count: candidates.len(),
+            production_records: selected.production_records,
+        }
+    };
+    let state = engine.state_mut(state_index)?;
+    state.resolve_target_cache_misses += 1;
+    if selection.candidate_count == 1 {
+        store_cached_target_record(state, &query, selection.target_record);
+        state.resolve_target_cache_stores += 1;
+    }
+    Ok(selection)
+}
+
+fn resolve_demand_batch_request(
+    engine: &mut EngineHandle,
+    state_index: usize,
+    request: &BatchRequest,
+    target_inventory_kinds: Vec<String>,
+) -> PyResult<BatchSelection> {
+    let query = CandidateQueryRequest {
+        name: request.name.clone(),
+        build_match: request.build_match.clone(),
+        owner_match: request.owner_match.clone(),
+        target_inventory_kinds,
+        identifier_bindings: BTreeMap::new(),
+    };
+    if let Some(target_record) = {
+        let state = engine.state(state_index)?;
+        peek_cached_target_record(state, &query)?
+    } {
+        let state = engine.state_mut(state_index)?;
+        state.resolve_target_cache_hits += 1;
+        return Ok(BatchSelection {
+            target_record,
+            candidate_count: 1,
+            production_records: Vec::new(),
+        });
+    }
+    {
+        let state = engine.state_mut(state_index)?;
+        remove_stale_cached_target_record(state, &query);
+    }
+    let selection = {
+        let state = engine.state(state_index)?;
+        let candidates = query_demand_candidate_keys(engine, state, &query)?;
+        let selected = select_demand_batch_candidate(
+            engine,
+            state,
+            &query,
+            &candidates,
+            request.allow_equivalent_demand_sites,
+        )?;
+        BatchSelection {
+            target_record: selected,
+            candidate_count: candidates.len(),
+            production_records: Vec::new(),
+        }
+    };
+    let state = engine.state_mut(state_index)?;
+    state.resolve_target_cache_misses += 1;
+    if selection.candidate_count == 1 {
+        store_cached_target_record(state, &query, selection.target_record);
+        state.resolve_target_cache_stores += 1;
+    }
+    Ok(selection)
 }
 
 fn apply_resolved_batch_request(
@@ -1334,7 +1548,10 @@ fn apply_resolved_batch_request(
                 *operation_order,
             );
             if mark_satisfied {
-                state_ref.satisfied_records.insert(selection.target_record);
+                state_ref
+                    .satisfied_records
+                    .insert(selection.target_record);
+                state_ref.invalidate_resolve_target_cache_for_record(selection.target_record);
             }
 
             let event = PyDict::new(py);
@@ -1370,6 +1587,7 @@ fn apply_resolved_batch_request(
                 selection.target_record,
             );
             state_ref.satisfied_records.insert(selection.target_record);
+            state_ref.invalidate_resolve_target_cache_for_record(selection.target_record);
 
             let event = PyDict::new(py);
             event.set_item("kind", "external")?;
@@ -1388,6 +1606,7 @@ fn apply_resolved_batch_request(
                 selection.target_record,
             );
             state_ref.satisfied_records.insert(selection.target_record);
+            state_ref.invalidate_resolve_target_cache_for_record(selection.target_record);
 
             let event = PyDict::new(py);
             event.set_item("kind", "identifier")?;

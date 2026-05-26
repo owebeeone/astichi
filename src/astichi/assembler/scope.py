@@ -572,6 +572,19 @@ class AssemblyScope:
                 int(candidate_count),
             )
             counters.increment("native_scope_batch_candidate_count", int(candidate_count))
+            if isinstance(summary, dict):
+                counters.increment(
+                    "native_resolve_target_cache_hit",
+                    int(summary.get("resolve_target_cache_hit", 0)),
+                )
+                counters.increment(
+                    "native_resolve_target_cache_miss",
+                    int(summary.get("resolve_target_cache_miss", 0)),
+                )
+                counters.increment(
+                    "native_resolve_target_cache_store",
+                    int(summary.get("resolve_target_cache_store", 0)),
+                )
         if _native_scope_mirror_replay_enabled():
             candidates = self._replay_native_batch_events(requests, raw_events)
             if counters is not None:
