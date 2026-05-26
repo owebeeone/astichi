@@ -15,6 +15,7 @@ from astichi.model.composable import Composable
 from astichi.model.external_values import validate_external_value, value_to_ast
 from astichi.model.inventory import (
     Inventory,
+    PortInventoryPayload,
     build_inventory,
     empty_inventory,
 )
@@ -26,6 +27,7 @@ from astichi.model.ports import (
     extract_demand_ports,
     extract_supply_ports,
 )
+from astichi.model.semantics import PortOrigins
 from astichi.perf_counters import counted_perf_call
 from astichi.perf_counters import active_perf_counters
 
@@ -603,7 +605,7 @@ def _native_reproject_specialized(
     from astichi.lower_engine import register_native_template_source_direct
 
     tree = module.materialization_workspace_copy_to_python_ast(engine, workspace)
-    source = f"{module.materialization_workspace_to_source(engine, workspace)}\n"
+    source = f"{ast.unparse(tree)}\n"
     lower_template, inventory = register_native_template_source_direct(
         source=source,
         origin=piece.origin,
@@ -623,7 +625,10 @@ def _native_reproject_specialized(
         mode="permissive",
         preserved_names=keep_names,
     )
-    demand_ports = extract_demand_ports(markers, classification)
+    demand_ports = _restore_native_external_bind_demands(
+        extract_demand_ports(markers, classification),
+        inventory,
+    )
     supply_ports = extract_supply_ports(markers)
     return BasicComposable(
         tree=tree,
@@ -638,6 +643,59 @@ def _native_reproject_specialized(
         keep_names=keep_names,
         _lower_template=lower_template,
     )
+
+
+def _restore_native_external_bind_demands(
+    demand_ports: tuple[DemandPort, ...],
+    inventory: Inventory,
+) -> tuple[DemandPort, ...]:
+    """Preserve native-only external ref demand rows after AST reprojection.
+
+    Native workspace exports keep the authored ``astichi_ref(external=name)``
+    surface, while Python marker recognition only sees ``astichi_bind_external``
+    after frontend desugaring. The native V2 inventory already carries the
+    authoritative ``external.bind`` row, so merge that row back into the
+    reprojected port set instead of normalizing every exported Python AST.
+    """
+    external_ports = {
+        record.name.logical_name(): payload.port
+        for record in inventory.records_for_ids(tuple(inventory.records))
+        if isinstance((payload := record.payload), PortInventoryPayload)
+        and isinstance(payload.port, DemandPort)
+        and payload.port.is_external_bind_demand()
+    }
+    if not external_ports:
+        return demand_ports
+
+    merged = {port.name: port for port in demand_ports}
+    changed = False
+    for name, external_port in external_ports.items():
+        current = merged.get(name)
+        if current is None:
+            merged[name] = external_port
+            changed = True
+            continue
+        if (
+            current.shape is not external_port.shape
+            or current.placement is not external_port.placement
+            or current.mutability is not external_port.mutability
+        ):
+            raise ValueError(f"incompatible demand-port declarations for {name}")
+        combined_origins = PortOrigins(
+            current.origins.items | external_port.origins.items
+        )
+        if combined_origins != current.origins:
+            merged[name] = DemandPort(
+                name=name,
+                shape=current.shape,
+                placement=current.placement,
+                mutability=current.mutability,
+                origins=combined_origins,
+            )
+            changed = True
+    if not changed:
+        return demand_ports
+    return tuple(merged[name] for name in sorted(merged))
 
 
 def _increment_counter(key: str) -> None:

@@ -85,7 +85,11 @@ from astichi.materialize.pyimport import (
     has_pyimport_marker,
     insert_managed_imports,
 )
-from astichi.model.basic import BasicComposable, apply_source_overlay
+from astichi.model.basic import (
+    BasicComposable,
+    _restore_native_external_bind_demands,
+    apply_source_overlay,
+)
 from astichi.model.inventory import (
     Inventory,
     InventoryRecord,
@@ -257,23 +261,33 @@ def _refresh_composable(
     keep_names: frozenset[str] | None = None,
     filter_satisfied_holes: bool = False,
     inventory: Inventory | None = None,
+    preserve_lower_template: bool = False,
 ) -> BasicComposable:
     """Re-extract markers/classification/ports against an unrolled tree."""
+    resolved_arg_bindings = (
+        original.arg_bindings if arg_bindings is None else arg_bindings
+    )
+    resolved_keep_names = original.keep_names if keep_names is None else keep_names
     markers = recognize_markers(tree)
     provisional = BasicComposable(
         tree=tree,
         origin=original.origin,
         markers=markers,
         bound_externals=original.bound_externals,
-        arg_bindings=original.arg_bindings if arg_bindings is None else arg_bindings,
-        keep_names=original.keep_names if keep_names is None else keep_names,
+        arg_bindings=resolved_arg_bindings,
+        keep_names=resolved_keep_names,
     )
     classification = analyze_names(
         provisional,
         mode="permissive",
-        preserved_names=original.keep_names if keep_names is None else keep_names,
+        preserved_names=resolved_keep_names,
     )
     demand_ports = extract_demand_ports(markers, classification)
+    if inventory is not None:
+        demand_ports = _restore_native_external_bind_demands(
+            demand_ports,
+            inventory,
+        )
     if filter_satisfied_holes:
         demand_ports = _filter_satisfied_demands(tree, demand_ports)
     supply_ports = extract_supply_ports(markers)
@@ -294,8 +308,11 @@ def _refresh_composable(
         supply_ports=supply_ports,
         inventory=refreshed_inventory,
         bound_externals=original.bound_externals,
-        arg_bindings=original.arg_bindings if arg_bindings is None else arg_bindings,
-        keep_names=original.keep_names if keep_names is None else keep_names,
+        arg_bindings=resolved_arg_bindings,
+        keep_names=resolved_keep_names,
+        _lower_template=(
+            original._lower_template if preserve_lower_template else None
+        ),
     )
 
 
@@ -1131,6 +1148,7 @@ def build_merge(
             source_composable,
             tree,
             inventory=None if do_unroll else source_composable.inventory,
+            preserve_lower_template=not do_unroll,
         )
         trees[record.name] = tree
         instance_records[record.name] = InstanceRecord(

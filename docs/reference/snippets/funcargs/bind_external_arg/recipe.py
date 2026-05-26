@@ -27,7 +27,7 @@ This recipe is one module with **several** call sites:
   ``astichi_ref(external=value_path)`` instead of an ``__astichi_arg__`` identifier slot. The
   edge supplies the compile-time path with ``bind={"value_path": "vals.v1"}``; ``astichi_ref``
   lowers that string into a real ``Name``/``Attribute`` chain at materialize time. A single
-  ``_=astichi_import(vals)`` declaration threads the stable namespace root across the
+  ``__astichi_ph_0__=astichi_import(vals)`` declaration threads the stable namespace root across the
   contribution-shell boundary, so the per-instance varying ``.v1`` / ``.v2`` / ``.v3`` attribute
   tails are unambiguous attribute lookups (not free names subject to hygiene). Resulting call:
   ``func_kw(a=vals.v1, b=vals.v2, c=vals.v3)``.
@@ -70,7 +70,7 @@ def run() -> str:
         """
         astichi_funcargs(
             param__astichi_arg__=astichi_ref(external=value_path),
-            _=astichi_import(vals),
+            __astichi_ph_0__=astichi_import(vals),
         )
         """
     )
@@ -196,8 +196,8 @@ def run() -> str:
             """
             astichi_funcargs(
                 (out := seed),
-                _=astichi_import(seed),
-                _=astichi_export(out),
+                __astichi_ph_0__=astichi_import(seed),
+                __astichi_ph_1__=astichi_export(out),
             )
             """
         )
@@ -210,7 +210,7 @@ def run() -> str:
             """
             astichi_funcargs(
                 (out := astichi_pass(seed)),
-                _=astichi_export(out),
+                __astichi_ph_0__=astichi_export(out),
             )
             """
         )
@@ -223,8 +223,8 @@ def run() -> str:
             """
             astichi_funcargs(
                 msg=(out := seed),
-                _=astichi_import(seed),
-                _=astichi_export(out),
+                __astichi_ph_0__=astichi_import(seed),
+                __astichi_ph_1__=astichi_export(out),
             )
             """
         )
@@ -238,8 +238,8 @@ def run() -> str:
             """
             astichi_funcargs(
                 (out := seed),
-                _=astichi_import(seed),
-                _=astichi_export(out),
+                __astichi_ph_0__=astichi_import(seed),
+                __astichi_ph_1__=astichi_export(out),
             )
             """
         )
@@ -249,7 +249,7 @@ def run() -> str:
             """
             astichi_funcargs(
                 (out := astichi_pass(seed)),
-                _=astichi_export(out),
+                __astichi_ph_0__=astichi_export(out),
             )
             """
         )
