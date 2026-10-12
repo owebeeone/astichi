@@ -13,6 +13,20 @@ work.
 
 ## 1. Current snapshot
 
+- The unpublished `1.1.4.dev0` candidate implements P1 compiled-template
+  `export_compiled_template`, `load_compiled_template` and `compile_ast` for an
+  explicitly selected Python backend on CPython 3.12–3.14. Closed canonical
+  syntax/semantic data retain markers, ports, inventory, lower package rows,
+  origin, identifier bindings and keep names, with fresh state per load.
+  Structural field/context validation accepts the source frontend's
+  context-neutral fragments; graph/custom-object/size preflight occurs before
+  cloning. Hygiene clones structurally. Source/provenance stays authoritative.
+  `docs/reference/compiled-templates.md` owns the public usage and bounds.
+  Native structural registration/capability, YIDL opt-in resource emission and
+  installed cross-backend portability remain outstanding P2–P4 work. The existing
+  native extension does not advertise the new capability; selected-native
+  artifact calls fail rather than fall back. No release/tag/publication occurred.
+
 - Release preparation is configured through `gearu.toml`; `RELEASE.md` owns the
   release procedure and checks. Local candidate/exact-commit gates run the full
   declared Python test matrix, strict docs build, and isolated native wheel

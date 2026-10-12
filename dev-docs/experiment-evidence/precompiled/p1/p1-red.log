@@ -1,0 +1,438 @@
+FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF                                 [100%]
+=================================== FAILURES ===================================
+_______________________ test_public_capabilities[python] _______________________
+tests/test_compiled_template_artifacts.py:44: in test_public_capabilities
+    api(name)
+tests/test_compiled_template_artifacts.py:24: in api
+    assert callable(value), f"missing public compiled-template capability: {name}"
+E   AssertionError: missing public compiled-template capability: export_compiled_template
+E   assert False
+E    +  where False = callable(None)
+_______________________ test_public_capabilities[native] _______________________
+tests/test_compiled_template_artifacts.py:44: in test_public_capabilities
+    api(name)
+tests/test_compiled_template_artifacts.py:24: in api
+    assert callable(value), f"missing public compiled-template capability: {name}"
+E   AssertionError: missing public compiled-template capability: export_compiled_template
+E   assert False
+E    +  where False = callable(None)
+_____________ test_parser_free_load_bind_copy_and_hygiene[python] ______________
+tests/test_compiled_template_artifacts.py:48: in test_parser_free_load_bind_copy_and_hygiene
+    payload = artifact()
+              ^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:29: in artifact
+    return api("export_compiled_template")(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:24: in api
+    assert callable(value), f"missing public compiled-template capability: {name}"
+E   AssertionError: missing public compiled-template capability: export_compiled_template
+E   assert False
+E    +  where False = callable(None)
+_____________ test_parser_free_load_bind_copy_and_hygiene[native] ______________
+tests/test_compiled_template_artifacts.py:48: in test_parser_free_load_bind_copy_and_hygiene
+    payload = artifact()
+              ^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:29: in artifact
+    return api("export_compiled_template")(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:24: in api
+    assert callable(value), f"missing public compiled-template capability: {name}"
+E   AssertionError: missing public compiled-template capability: export_compiled_template
+E   assert False
+E    +  where False = callable(None)
+______________ test_structural_preflight[python-<lambda>-shared] _______________
+tests/test_compiled_template_artifacts.py:75: in test_structural_preflight
+    compiler = api("compile_ast")
+               ^^^^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:24: in api
+    assert callable(value), f"missing public compiled-template capability: {name}"
+E   AssertionError: missing public compiled-template capability: compile_ast
+E   assert False
+E    +  where False = callable(None)
+_______________ test_structural_preflight[python-<lambda>-cycle] _______________
+tests/test_compiled_template_artifacts.py:75: in test_structural_preflight
+    compiler = api("compile_ast")
+               ^^^^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:24: in api
+    assert callable(value), f"missing public compiled-template capability: {name}"
+E   AssertionError: missing public compiled-template capability: compile_ast
+E   assert False
+E    +  where False = callable(None)
+_____________ test_structural_preflight[python-<lambda>-attribute] _____________
+tests/test_compiled_template_artifacts.py:75: in test_structural_preflight
+    compiler = api("compile_ast")
+               ^^^^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:24: in api
+    assert callable(value), f"missing public compiled-template capability: {name}"
+E   AssertionError: missing public compiled-template capability: compile_ast
+E   assert False
+E    +  where False = callable(None)
+_____________ test_structural_preflight[python-<lambda>-location] ______________
+tests/test_compiled_template_artifacts.py:75: in test_structural_preflight
+    compiler = api("compile_ast")
+               ^^^^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:24: in api
+    assert callable(value), f"missing public compiled-template capability: {name}"
+E   AssertionError: missing public compiled-template capability: compile_ast
+E   assert False
+E    +  where False = callable(None)
+_______________ test_structural_preflight[python-<lambda>-field] _______________
+tests/test_compiled_template_artifacts.py:75: in test_structural_preflight
+    compiler = api("compile_ast")
+               ^^^^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:24: in api
+    assert callable(value), f"missing public compiled-template capability: {name}"
+E   AssertionError: missing public compiled-template capability: compile_ast
+E   assert False
+E    +  where False = callable(None)
+______________ test_structural_preflight[native-<lambda>-shared] _______________
+tests/test_compiled_template_artifacts.py:75: in test_structural_preflight
+    compiler = api("compile_ast")
+               ^^^^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:24: in api
+    assert callable(value), f"missing public compiled-template capability: {name}"
+E   AssertionError: missing public compiled-template capability: compile_ast
+E   assert False
+E    +  where False = callable(None)
+_______________ test_structural_preflight[native-<lambda>-cycle] _______________
+tests/test_compiled_template_artifacts.py:75: in test_structural_preflight
+    compiler = api("compile_ast")
+               ^^^^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:24: in api
+    assert callable(value), f"missing public compiled-template capability: {name}"
+E   AssertionError: missing public compiled-template capability: compile_ast
+E   assert False
+E    +  where False = callable(None)
+_____________ test_structural_preflight[native-<lambda>-attribute] _____________
+tests/test_compiled_template_artifacts.py:75: in test_structural_preflight
+    compiler = api("compile_ast")
+               ^^^^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:24: in api
+    assert callable(value), f"missing public compiled-template capability: {name}"
+E   AssertionError: missing public compiled-template capability: compile_ast
+E   assert False
+E    +  where False = callable(None)
+_____________ test_structural_preflight[native-<lambda>-location] ______________
+tests/test_compiled_template_artifacts.py:75: in test_structural_preflight
+    compiler = api("compile_ast")
+               ^^^^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:24: in api
+    assert callable(value), f"missing public compiled-template capability: {name}"
+E   AssertionError: missing public compiled-template capability: compile_ast
+E   assert False
+E    +  where False = callable(None)
+_______________ test_structural_preflight[native-<lambda>-field] _______________
+tests/test_compiled_template_artifacts.py:75: in test_structural_preflight
+    compiler = api("compile_ast")
+               ^^^^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:24: in api
+    assert callable(value), f"missing public compiled-template capability: {name}"
+E   AssertionError: missing public compiled-template capability: compile_ast
+E   assert False
+E    +  where False = callable(None)
+___________________ test_custom_ast_hooks_never_run[python] ____________________
+tests/test_compiled_template_artifacts.py:83: in test_custom_ast_hooks_never_run
+    compiler = api("compile_ast")
+               ^^^^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:24: in api
+    assert callable(value), f"missing public compiled-template capability: {name}"
+E   AssertionError: missing public compiled-template capability: compile_ast
+E   assert False
+E    +  where False = callable(None)
+___________________ test_custom_ast_hooks_never_run[native] ____________________
+tests/test_compiled_template_artifacts.py:83: in test_custom_ast_hooks_never_run
+    compiler = api("compile_ast")
+               ^^^^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:24: in api
+    assert callable(value), f"missing public compiled-template capability: {name}"
+E   AssertionError: missing public compiled-template capability: compile_ast
+E   assert False
+E    +  where False = callable(None)
+__________________ test_depth_preflight_before_clone[python] ___________________
+tests/test_compiled_template_artifacts.py:96: in test_depth_preflight_before_clone
+    compiler = api("compile_ast")
+               ^^^^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:24: in api
+    assert callable(value), f"missing public compiled-template capability: {name}"
+E   AssertionError: missing public compiled-template capability: compile_ast
+E   assert False
+E    +  where False = callable(None)
+__________________ test_depth_preflight_before_clone[native] ___________________
+tests/test_compiled_template_artifacts.py:96: in test_depth_preflight_before_clone
+    compiler = api("compile_ast")
+               ^^^^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:24: in api
+    assert callable(value), f"missing public compiled-template capability: {name}"
+E   AssertionError: missing public compiled-template capability: compile_ast
+E   assert False
+E    +  where False = callable(None)
+______________ test_unsupported_export_state[python-materialized] ______________
+tests/test_compiled_template_artifacts.py:108: in test_unsupported_export_state
+    exporter = api("export_compiled_template")
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:24: in api
+    assert callable(value), f"missing public compiled-template capability: {name}"
+E   AssertionError: missing public compiled-template capability: export_compiled_template
+E   assert False
+E    +  where False = callable(None)
+________________ test_unsupported_export_state[python-external] ________________
+tests/test_compiled_template_artifacts.py:108: in test_unsupported_export_state
+    exporter = api("export_compiled_template")
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:24: in api
+    assert callable(value), f"missing public compiled-template capability: {name}"
+E   AssertionError: missing public compiled-template capability: export_compiled_template
+E   assert False
+E    +  where False = callable(None)
+_________________ test_unsupported_export_state[python-custom] _________________
+tests/test_compiled_template_artifacts.py:108: in test_unsupported_export_state
+    exporter = api("export_compiled_template")
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:24: in api
+    assert callable(value), f"missing public compiled-template capability: {name}"
+E   AssertionError: missing public compiled-template capability: export_compiled_template
+E   assert False
+E    +  where False = callable(None)
+______________ test_unsupported_export_state[native-materialized] ______________
+tests/test_compiled_template_artifacts.py:108: in test_unsupported_export_state
+    exporter = api("export_compiled_template")
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:24: in api
+    assert callable(value), f"missing public compiled-template capability: {name}"
+E   AssertionError: missing public compiled-template capability: export_compiled_template
+E   assert False
+E    +  where False = callable(None)
+________________ test_unsupported_export_state[native-external] ________________
+tests/test_compiled_template_artifacts.py:108: in test_unsupported_export_state
+    exporter = api("export_compiled_template")
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:24: in api
+    assert callable(value), f"missing public compiled-template capability: {name}"
+E   AssertionError: missing public compiled-template capability: export_compiled_template
+E   assert False
+E    +  where False = callable(None)
+_________________ test_unsupported_export_state[native-custom] _________________
+tests/test_compiled_template_artifacts.py:108: in test_unsupported_export_state
+    exporter = api("export_compiled_template")
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:24: in api
+    assert callable(value), f"missing public compiled-template capability: {name}"
+E   AssertionError: missing public compiled-template capability: export_compiled_template
+E   assert False
+E    +  where False = callable(None)
+___ test_corrupt_schema_rejected_before_registration[python-<lambda>-codec] ____
+tests/test_compiled_template_artifacts.py:127: in test_corrupt_schema_rejected_before_registration
+    payload = artifact()
+              ^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:29: in artifact
+    return api("export_compiled_template")(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:24: in api
+    assert callable(value), f"missing public compiled-template capability: {name}"
+E   AssertionError: missing public compiled-template capability: export_compiled_template
+E   assert False
+E    +  where False = callable(None)
+___ test_corrupt_schema_rejected_before_registration[python-<lambda>-fields] ___
+tests/test_compiled_template_artifacts.py:127: in test_corrupt_schema_rejected_before_registration
+    payload = artifact()
+              ^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:29: in artifact
+    return api("export_compiled_template")(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:24: in api
+    assert callable(value), f"missing public compiled-template capability: {name}"
+E   AssertionError: missing public compiled-template capability: export_compiled_template
+E   assert False
+E    +  where False = callable(None)
+____ test_corrupt_schema_rejected_before_registration[python-<lambda>-node] ____
+tests/test_compiled_template_artifacts.py:127: in test_corrupt_schema_rejected_before_registration
+    payload = artifact()
+              ^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:29: in artifact
+    return api("export_compiled_template")(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:24: in api
+    assert callable(value), f"missing public compiled-template capability: {name}"
+E   AssertionError: missing public compiled-template capability: export_compiled_template
+E   assert False
+E    +  where False = callable(None)
+__ test_corrupt_schema_rejected_before_registration[python-<lambda>-surface] ___
+tests/test_compiled_template_artifacts.py:127: in test_corrupt_schema_rejected_before_registration
+    payload = artifact()
+              ^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:29: in artifact
+    return api("export_compiled_template")(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:24: in api
+    assert callable(value), f"missing public compiled-template capability: {name}"
+E   AssertionError: missing public compiled-template capability: export_compiled_template
+E   assert False
+E    +  where False = callable(None)
+___ test_corrupt_schema_rejected_before_registration[native-<lambda>-codec] ____
+tests/test_compiled_template_artifacts.py:127: in test_corrupt_schema_rejected_before_registration
+    payload = artifact()
+              ^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:29: in artifact
+    return api("export_compiled_template")(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:24: in api
+    assert callable(value), f"missing public compiled-template capability: {name}"
+E   AssertionError: missing public compiled-template capability: export_compiled_template
+E   assert False
+E    +  where False = callable(None)
+___ test_corrupt_schema_rejected_before_registration[native-<lambda>-fields] ___
+tests/test_compiled_template_artifacts.py:127: in test_corrupt_schema_rejected_before_registration
+    payload = artifact()
+              ^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:29: in artifact
+    return api("export_compiled_template")(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:24: in api
+    assert callable(value), f"missing public compiled-template capability: {name}"
+E   AssertionError: missing public compiled-template capability: export_compiled_template
+E   assert False
+E    +  where False = callable(None)
+____ test_corrupt_schema_rejected_before_registration[native-<lambda>-node] ____
+tests/test_compiled_template_artifacts.py:127: in test_corrupt_schema_rejected_before_registration
+    payload = artifact()
+              ^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:29: in artifact
+    return api("export_compiled_template")(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:24: in api
+    assert callable(value), f"missing public compiled-template capability: {name}"
+E   AssertionError: missing public compiled-template capability: export_compiled_template
+E   assert False
+E    +  where False = callable(None)
+__ test_corrupt_schema_rejected_before_registration[native-<lambda>-surface] ___
+tests/test_compiled_template_artifacts.py:127: in test_corrupt_schema_rejected_before_registration
+    payload = artifact()
+              ^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:29: in artifact
+    return api("export_compiled_template")(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:24: in api
+    assert callable(value), f"missing public compiled-template capability: {name}"
+E   AssertionError: missing public compiled-template capability: export_compiled_template
+E   assert False
+E    +  where False = callable(None)
+_________________ test_duplicate_json_keys_and_digest[python] __________________
+tests/test_compiled_template_artifacts.py:136: in test_duplicate_json_keys_and_digest
+    loader = api("load_compiled_template")
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:24: in api
+    assert callable(value), f"missing public compiled-template capability: {name}"
+E   AssertionError: missing public compiled-template capability: load_compiled_template
+E   assert False
+E    +  where False = callable(None)
+_________________ test_duplicate_json_keys_and_digest[native] __________________
+tests/test_compiled_template_artifacts.py:136: in test_duplicate_json_keys_and_digest
+    loader = api("load_compiled_template")
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:24: in api
+    assert callable(value), f"missing public compiled-template capability: {name}"
+E   AssertionError: missing public compiled-template capability: load_compiled_template
+E   assert False
+E    +  where False = callable(None)
+____________________ test_backend_never_falls_back[python] _____________________
+tests/test_compiled_template_artifacts.py:146: in test_backend_never_falls_back
+    payload = artifact()
+              ^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:29: in artifact
+    return api("export_compiled_template")(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:24: in api
+    assert callable(value), f"missing public compiled-template capability: {name}"
+E   AssertionError: missing public compiled-template capability: export_compiled_template
+E   assert False
+E    +  where False = callable(None)
+____________________ test_backend_never_falls_back[native] _____________________
+tests/test_compiled_template_artifacts.py:146: in test_backend_never_falls_back
+    payload = artifact()
+              ^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:29: in artifact
+    return api("export_compiled_template")(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:24: in api
+    assert callable(value), f"missing public compiled-template capability: {name}"
+E   AssertionError: missing public compiled-template capability: export_compiled_template
+E   assert False
+E    +  where False = callable(None)
+________ test_logical_paths_only_but_literals_are_unrestricted[python] _________
+tests/test_compiled_template_artifacts.py:159: in test_logical_paths_only_but_literals_are_unrestricted
+    compiler = api("compile_ast")
+               ^^^^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:24: in api
+    assert callable(value), f"missing public compiled-template capability: {name}"
+E   AssertionError: missing public compiled-template capability: compile_ast
+E   assert False
+E    +  where False = callable(None)
+________ test_logical_paths_only_but_literals_are_unrestricted[native] _________
+tests/test_compiled_template_artifacts.py:159: in test_logical_paths_only_but_literals_are_unrestricted
+    compiler = api("compile_ast")
+               ^^^^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:24: in api
+    assert callable(value), f"missing public compiled-template capability: {name}"
+E   AssertionError: missing public compiled-template capability: compile_ast
+E   assert False
+E    +  where False = callable(None)
+___________________ test_semantic_mismatch_rejected[python] ____________________
+tests/test_compiled_template_artifacts.py:166: in test_semantic_mismatch_rejected
+    loader = api("load_compiled_template")
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:24: in api
+    assert callable(value), f"missing public compiled-template capability: {name}"
+E   AssertionError: missing public compiled-template capability: load_compiled_template
+E   assert False
+E    +  where False = callable(None)
+___________________ test_semantic_mismatch_rejected[native] ____________________
+tests/test_compiled_template_artifacts.py:166: in test_semantic_mismatch_rejected
+    loader = api("load_compiled_template")
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:24: in api
+    assert callable(value), f"missing public compiled-template capability: {name}"
+E   AssertionError: missing public compiled-template capability: load_compiled_template
+E   assert False
+E    +  where False = callable(None)
+=========================== short test summary info ============================
+FAILED tests/test_compiled_template_artifacts.py::test_public_capabilities[python]
+FAILED tests/test_compiled_template_artifacts.py::test_public_capabilities[native]
+FAILED tests/test_compiled_template_artifacts.py::test_parser_free_load_bind_copy_and_hygiene[python]
+FAILED tests/test_compiled_template_artifacts.py::test_parser_free_load_bind_copy_and_hygiene[native]
+FAILED tests/test_compiled_template_artifacts.py::test_structural_preflight[python-<lambda>-shared]
+FAILED tests/test_compiled_template_artifacts.py::test_structural_preflight[python-<lambda>-cycle]
+FAILED tests/test_compiled_template_artifacts.py::test_structural_preflight[python-<lambda>-attribute]
+FAILED tests/test_compiled_template_artifacts.py::test_structural_preflight[python-<lambda>-location]
+FAILED tests/test_compiled_template_artifacts.py::test_structural_preflight[python-<lambda>-field]
+FAILED tests/test_compiled_template_artifacts.py::test_structural_preflight[native-<lambda>-shared]
+FAILED tests/test_compiled_template_artifacts.py::test_structural_preflight[native-<lambda>-cycle]
+FAILED tests/test_compiled_template_artifacts.py::test_structural_preflight[native-<lambda>-attribute]
+FAILED tests/test_compiled_template_artifacts.py::test_structural_preflight[native-<lambda>-location]
+FAILED tests/test_compiled_template_artifacts.py::test_structural_preflight[native-<lambda>-field]
+FAILED tests/test_compiled_template_artifacts.py::test_custom_ast_hooks_never_run[python]
+FAILED tests/test_compiled_template_artifacts.py::test_custom_ast_hooks_never_run[native]
+FAILED tests/test_compiled_template_artifacts.py::test_depth_preflight_before_clone[python]
+FAILED tests/test_compiled_template_artifacts.py::test_depth_preflight_before_clone[native]
+FAILED tests/test_compiled_template_artifacts.py::test_unsupported_export_state[python-materialized]
+FAILED tests/test_compiled_template_artifacts.py::test_unsupported_export_state[python-external]
+FAILED tests/test_compiled_template_artifacts.py::test_unsupported_export_state[python-custom]
+FAILED tests/test_compiled_template_artifacts.py::test_unsupported_export_state[native-materialized]
+FAILED tests/test_compiled_template_artifacts.py::test_unsupported_export_state[native-external]
+FAILED tests/test_compiled_template_artifacts.py::test_unsupported_export_state[native-custom]
+FAILED tests/test_compiled_template_artifacts.py::test_corrupt_schema_rejected_before_registration[python-<lambda>-codec]
+FAILED tests/test_compiled_template_artifacts.py::test_corrupt_schema_rejected_before_registration[python-<lambda>-fields]
+FAILED tests/test_compiled_template_artifacts.py::test_corrupt_schema_rejected_before_registration[python-<lambda>-node]
+FAILED tests/test_compiled_template_artifacts.py::test_corrupt_schema_rejected_before_registration[python-<lambda>-surface]
+FAILED tests/test_compiled_template_artifacts.py::test_corrupt_schema_rejected_before_registration[native-<lambda>-codec]
+FAILED tests/test_compiled_template_artifacts.py::test_corrupt_schema_rejected_before_registration[native-<lambda>-fields]
+FAILED tests/test_compiled_template_artifacts.py::test_corrupt_schema_rejected_before_registration[native-<lambda>-node]
+FAILED tests/test_compiled_template_artifacts.py::test_corrupt_schema_rejected_before_registration[native-<lambda>-surface]
+FAILED tests/test_compiled_template_artifacts.py::test_duplicate_json_keys_and_digest[python]
+FAILED tests/test_compiled_template_artifacts.py::test_duplicate_json_keys_and_digest[native]
+FAILED tests/test_compiled_template_artifacts.py::test_backend_never_falls_back[python]
+FAILED tests/test_compiled_template_artifacts.py::test_backend_never_falls_back[native]
+FAILED tests/test_compiled_template_artifacts.py::test_logical_paths_only_but_literals_are_unrestricted[python]
+FAILED tests/test_compiled_template_artifacts.py::test_logical_paths_only_but_literals_are_unrestricted[native]
+FAILED tests/test_compiled_template_artifacts.py::test_semantic_mismatch_rejected[python]
+FAILED tests/test_compiled_template_artifacts.py::test_semantic_mismatch_rejected[native]
+40 failed in 0.18s

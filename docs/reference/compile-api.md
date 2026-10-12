@@ -1,5 +1,8 @@
 # Compile API
 
+The source frontend below is distinct from the experimental
+[structural frontend and compiled-template artifacts](compiled-templates.md).
+
 ## Signature
 
 ```python

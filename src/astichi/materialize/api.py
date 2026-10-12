@@ -304,6 +304,7 @@ def _refresh_composable(
         bound_externals=original.bound_externals,
         arg_bindings=original.arg_bindings if arg_bindings is None else arg_bindings,
         keep_names=original.keep_names if keep_names is None else keep_names,
+        _template_inputs=original._template_inputs,
     )
 
 
@@ -1101,6 +1102,8 @@ def build_merge(
         )
 
     resolved_graph = _resolve_build_graph(graph)
+    from astichi.artifacts.policy import merged_template_inputs
+    template_inputs = merged_template_inputs(record.composable for record in resolved_graph.instances)
     edges = resolved_graph.edges
     has_indexed_edges = any(e.target.path for e in edges)
     if unroll is False and has_indexed_edges:
@@ -1541,6 +1544,7 @@ def build_merge(
         inventory=inventory,
         arg_bindings=tuple(sorted(merged_arg_binding_pairs)),
         keep_names=frozenset(merged_keep_names),
+        _template_inputs=template_inputs,
     )
 
 
@@ -3633,6 +3637,8 @@ def materialize_composable(
         supply_ports=supply_ports,
         bound_externals=composable.bound_externals,
         keep_names=effective_keep_names,
+        _already_materialized=True,
+        _template_inputs=composable._template_inputs,
     )
 
 

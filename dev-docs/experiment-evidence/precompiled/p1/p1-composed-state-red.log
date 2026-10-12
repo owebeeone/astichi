@@ -1,0 +1,10 @@
+..........................................F                              [100%]
+=================================== FAILURES ===================================
+___________ test_composed_external_specialization_cannot_be_exported ___________
+tests/test_compiled_template_artifacts.py:325: in test_composed_external_specialization_cannot_be_exported
+    with pytest.raises(astichi.CompiledTemplateFormatError, match="specializ"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE CompiledTemplateFormatError
+=========================== short test summary info ============================
+FAILED tests/test_compiled_template_artifacts.py::test_composed_external_specialization_cannot_be_exported
+1 failed, 42 passed in 0.15s

@@ -1,0 +1,76 @@
+............F.............F................                              [100%]
+=================================== FAILURES ===================================
+__ test_artifact_resources_match_canonical_source[dict_expansion_hygiene.py] ___
+tests/test_compiled_template_roundtrip_goldens.py:36: in test_artifact_resources_match_canonical_source
+    assert result.returncode == 0, result.stdout + result.stderr
+E   AssertionError: Traceback (most recent call last):
+E       File "REPO_ROOT/tests/artifact_golden_runner.py", line 55, in <module>
+E         runpy.run_path(case, run_name="__main__")
+E       File "<frozen runpy>", line 287, in run_path
+E       File "<frozen runpy>", line 98, in _run_module_code
+E       File "<frozen runpy>", line 88, in _run_code
+E       File "REPO_ROOT/tests/data/gold_src/dict_expansion_hygiene.py", line 52, in <module>
+E         raise SystemExit(run_case("dict_expansion_hygiene.py", build_case, validate_case))
+E                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       File "REPO_ROOT/tests/data/gold_src/support/golden_case.py", line 45, in run_case
+E         composable = build_case()
+E                      ^^^^^^^^^^^^
+E       File "REPO_ROOT/tests/data/gold_src/dict_expansion_hygiene.py", line 13, in build_case
+E         astichi.compile(
+E       File "REPO_ROOT/tests/artifact_golden_runner.py", line 39, in artifact_compile
+E         restored = astichi.load_compiled_template(payload)
+E                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       File "REPO_ROOT/src/astichi/artifacts/api.py", line 100, in load_compiled_template
+E         return _load(artifact)
+E                ^^^^^^^^^^^^^^^
+E       File "REPO_ROOT/src/astichi/artifacts/api.py", line 142, in _load
+E         validate_structural_fields(tree)
+E       File "REPO_ROOT/src/astichi/artifacts/validation.py", line 19, in validate_structural_fields
+E         codec.validate(fields[name], f"{type(node).__name__}.{name}")
+E       File "REPO_ROOT/src/astichi/artifacts/field_catalog.py", line 20, in validate
+E         self.list_items.validate(item, path)
+E       File "REPO_ROOT/src/astichi/artifacts/field_catalog.py", line 22, in validate
+E         raise CompiledTemplateFormatError(f"invalid field shape {path}")
+E     astichi.artifacts.errors.CompiledTemplateFormatError: invalid field shape Dict.keys
+E     
+E   assert 1 == 0
+E    +  where 1 = CompletedProcess(args=['REPO_ROOT/.venv-precompiled-p1-312/bin/python', 'tests/...f"invalid field shape {path}")\nastichi.artifacts.errors.CompiledTemplateFormatError: invalid field shape Dict.keys\n').returncode
+_ test_artifact_resources_match_canonical_source[parameter_hole_api_names.py] __
+tests/test_compiled_template_roundtrip_goldens.py:36: in test_artifact_resources_match_canonical_source
+    assert result.returncode == 0, result.stdout + result.stderr
+E   AssertionError: Traceback (most recent call last):
+E       File "REPO_ROOT/tests/artifact_golden_runner.py", line 55, in <module>
+E         runpy.run_path(case, run_name="__main__")
+E       File "<frozen runpy>", line 287, in run_path
+E       File "<frozen runpy>", line 98, in _run_module_code
+E       File "<frozen runpy>", line 88, in _run_code
+E       File "REPO_ROOT/tests/data/gold_src/parameter_hole_api_names.py", line 105, in <module>
+E         run_case("parameter_hole_api_names.py", build_case, validate_case)
+E       File "REPO_ROOT/tests/data/gold_src/support/golden_case.py", line 45, in run_case
+E         composable = build_case()
+E                      ^^^^^^^^^^^^
+E       File "REPO_ROOT/tests/data/gold_src/parameter_hole_api_names.py", line 28, in build_case
+E         param = astichi.compile(
+E                 ^^^^^^^^^^^^^^^^
+E       File "REPO_ROOT/tests/artifact_golden_runner.py", line 39, in artifact_compile
+E         restored = astichi.load_compiled_template(payload)
+E                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       File "REPO_ROOT/src/astichi/artifacts/api.py", line 100, in load_compiled_template
+E         return _load(artifact)
+E                ^^^^^^^^^^^^^^^
+E       File "REPO_ROOT/src/astichi/artifacts/api.py", line 142, in _load
+E         validate_structural_fields(tree)
+E       File "REPO_ROOT/src/astichi/artifacts/validation.py", line 19, in validate_structural_fields
+E         codec.validate(fields[name], f"{type(node).__name__}.{name}")
+E       File "REPO_ROOT/src/astichi/artifacts/field_catalog.py", line 20, in validate
+E         self.list_items.validate(item, path)
+E       File "REPO_ROOT/src/astichi/artifacts/field_catalog.py", line 22, in validate
+E         raise CompiledTemplateFormatError(f"invalid field shape {path}")
+E     astichi.artifacts.errors.CompiledTemplateFormatError: invalid field shape arguments.kw_defaults
+E     
+E   assert 1 == 0
+E    +  where 1 = CompletedProcess(args=['REPO_ROOT/.venv-precompiled-p1-312/bin/python', 'tests/...eld shape {path}")\nastichi.artifacts.errors.CompiledTemplateFormatError: invalid field shape arguments.kw_defaults\n').returncode
+=========================== short test summary info ============================
+FAILED tests/test_compiled_template_roundtrip_goldens.py::test_artifact_resources_match_canonical_source[dict_expansion_hygiene.py]
+FAILED tests/test_compiled_template_roundtrip_goldens.py::test_artifact_resources_match_canonical_source[parameter_hole_api_names.py]
+2 failed, 41 passed in 6.16s

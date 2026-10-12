@@ -35,6 +35,7 @@ from astichi.perf_counters import counted_perf_call
 from astichi.perf_counters import active_perf_counters
 
 if TYPE_CHECKING:
+    from astichi.artifacts.schema import CompiledTemplateInputs
     from astichi.hygiene import NameClassification
     from astichi.lower_engine.facade import LowerTemplateBinding
     from astichi.model.descriptors import ComposableDescription
@@ -75,6 +76,9 @@ class BasicComposable(Composable):
         default=False,
         repr=False,
         compare=False,
+    )
+    _template_inputs: CompiledTemplateInputs | None = field(
+        default=None, repr=False, compare=False,
     )
 
     def _stored_tree(self) -> ast.Module:
@@ -152,10 +156,13 @@ class BasicComposable(Composable):
             _lower_template=self._lower_template,
             _already_materialized=self._already_materialized,
             _executable_handoff_pending=self._executable_handoff_pending,
+            _template_inputs=self._template_inputs,
         )
 
     def _tree_for_emit_or_materialize(self) -> ast.Module:
         """Return the AST used for emit/materialize, resolving hot-path placeholders."""
+        if self._template_inputs is not None:
+            self._template_inputs.check_backend()
         tree = self.tree
         binding = self._lower_template
         if binding is not None:
@@ -188,6 +195,8 @@ class BasicComposable(Composable):
         return emit_commented_composable(self)
 
     def to_executable_ast(self) -> ast.Module:
+        if self._template_inputs is not None:
+            self._template_inputs.check_backend()
         if self._already_materialized:
             from astichi.lower_engine.self_native_gates import (
                 native_handoff_transfer_enabled,
@@ -232,11 +241,14 @@ class BasicComposable(Composable):
         """Apply external bindings and return a new immutable composable."""
 
         resolved = _resolve_bindings(mapping, values)
+        if self._template_inputs is not None:
+            self._template_inputs.check_backend()
         if not resolved:
             return _rebuild_composable(
                 tree=clone_ast(self.tree),
                 origin=self.origin,
                 bound_externals=self.bound_externals,
+                template_inputs=self._template_inputs,
             )
 
         bind_external_demands = {
@@ -282,6 +294,7 @@ class BasicComposable(Composable):
             bound_externals=frozenset(set(self.bound_externals) | set(resolved)),
             arg_bindings=self.arg_bindings,
             keep_names=self.keep_names,
+            template_inputs=self._template_inputs,
         )
 
     def with_keep_names(
@@ -294,6 +307,8 @@ class BasicComposable(Composable):
         additive and idempotent; validation matches `keep_names=` on
         `astichi.compile`.
         """
+        if self._template_inputs is not None:
+            self._template_inputs.check_backend()
         merged: set[str] = set(self.keep_names)
         iterable: Iterable[str] = ()
         if names is not None:
@@ -321,6 +336,7 @@ class BasicComposable(Composable):
             bound_externals=self.bound_externals,
             arg_bindings=self.arg_bindings,
             keep_names=new_keep_names,
+            template_inputs=self._template_inputs,
         )
 
     def bind_identifier(
@@ -345,6 +361,8 @@ class BasicComposable(Composable):
         trips preserve the binding.
         """
         resolved = _resolve_identifier_bindings(mapping, names)
+        if self._template_inputs is not None:
+            self._template_inputs.check_backend()
         if not resolved:
             return self
 
@@ -419,6 +437,7 @@ class BasicComposable(Composable):
             bound_externals=self.bound_externals,
             arg_bindings=merged,
             keep_names=self.keep_names,
+            template_inputs=self._template_inputs,
         )
 
 
@@ -792,8 +811,11 @@ def _rebuild_composable(
     arg_bindings: tuple[tuple[str, str], ...] = (),
     keep_names: frozenset[str] = frozenset(),
     already_materialized: bool = False,
+    template_inputs: CompiledTemplateInputs | None = None,
 ) -> BasicComposable:
     from astichi.hygiene import analyze_names
+    if template_inputs is not None:
+        template_inputs.check_backend()
 
     markers = recognize_markers(tree)
     provisional = BasicComposable(
@@ -830,6 +852,7 @@ def _rebuild_composable(
         keep_names=keep_names,
         _lower_template=lower_template,
         _already_materialized=already_materialized,
+        _template_inputs=template_inputs,
     )
 
 

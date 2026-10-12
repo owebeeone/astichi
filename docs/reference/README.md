@@ -8,6 +8,7 @@ Fast orientation:
 | [glossary.md](glossary.md) | Core terms |
 | [public-api.md](public-api.md) | Package exports and submodules |
 | [compile-api.md](compile-api.md) | `compile`, origins, lowering pipeline |
+| [compiled-templates.md](compiled-templates.md) | Experimental structural frontend and compiled build artifacts |
 | [composable-api.md](composable-api.md) | `Composable`, `emit`, `materialize` |
 | [descriptor-api.md](descriptor-api.md) | `Composable.describe()`, descriptor objects, compatibility, and descriptor-driven builder use |
 | [inventory-api.md](inventory-api.md) | Inventory records, maps, production records, and pretty printing |

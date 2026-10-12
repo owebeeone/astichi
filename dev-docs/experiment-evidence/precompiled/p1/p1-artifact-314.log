@@ -1,0 +1,28 @@
+........................................................................ [ 87%]
+..........                                                               [100%]
+=============================== warnings summary ===============================
+tests/test_compiled_template_artifacts.py: 16 warnings
+  REPO_ROOT/src/astichi/artifacts/codec.py:312: DeprecationWarning: Expr.__init__ missing 1 required positional argument: 'value'. This will become an error in Python 3.15.
+    self.nodes = [codec.node_type() for codec in codecs]
+
+tests/test_compiled_template_artifacts.py::test_parser_free_load_bind_copy_and_hygiene
+tests/test_compiled_template_artifacts.py::test_parser_free_load_bind_copy_and_hygiene
+tests/test_compiled_template_artifacts.py::test_semantic_mismatch_rejected
+tests/test_compiled_template_artifacts.py::test_decoder_graph_alias_cycle_and_duplicate_ids
+tests/test_compiled_template_artifacts.py::test_decoder_graph_alias_cycle_and_duplicate_ids
+tests/test_compiled_template_artifacts.py::test_decoder_byte_node_and_semantic_limits
+tests/test_compiled_template_artifacts.py::test_cancellation_is_not_relabelled
+  REPO_ROOT/src/astichi/artifacts/codec.py:312: DeprecationWarning: Call.__init__ missing 1 required positional argument: 'func'. This will become an error in Python 3.15.
+    self.nodes = [codec.node_type() for codec in codecs]
+
+tests/test_compiled_template_artifacts.py: 21 warnings
+  REPO_ROOT/src/astichi/artifacts/codec.py:312: DeprecationWarning: Name.__init__ missing 1 required positional argument: 'id'. This will become an error in Python 3.15.
+    self.nodes = [codec.node_type() for codec in codecs]
+
+tests/test_compiled_template_artifacts.py::test_builder_preserves_structural_policy
+tests/test_compiled_template_artifacts.py::test_big_integer_codec_does_not_change_process_digit_limit
+  REPO_ROOT/src/astichi/artifacts/codec.py:312: DeprecationWarning: Constant.__init__ missing 1 required positional argument: 'value'. This will become an error in Python 3.15.
+    self.nodes = [codec.node_type() for codec in codecs]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+82 passed, 46 warnings in 9.90s

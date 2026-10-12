@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="2" skipped="0" tests="2" time="0.056" timestamp="2026-10-12T16:30:54.016539+11:00" hostname="sanitized-host"><testcase classname="tests.test_ast_goldens" name="test_fixture_outputs_match_goldens[python-compiled_template_resources.py]" time="0.015"><failure message="AssertionError: compiled_template_resources.py failed with exit code 1&#10;  stdout:&#10;  &#10;  stderr:&#10;  Traceback (most recent call last):&#10;    File &quot;REPO_ROOT/tests/data/gold_src/compiled_template_resources.py&quot;, line 7, in &lt;module&gt;&#10;      import astichi&#10;  ModuleNotFoundError: No module named 'astichi'&#10;  &#10;assert 1 == 0&#10; +  where 1 = CompletedProcess(args=['REPO_ROOT/.venv-precompiled-p1-312/bin/python', '/Volum...d_template_resources.py&quot;, line 7, in &lt;module&gt;\n    import astichi\nModuleNotFoundError: No module named \'astichi\'\n').returncode">../../grip-pyrolyze-dev/astichi/tests/test_ast_goldens.py:56: in test_fixture_outputs_match_goldens
+    assert completed.returncode == 0, (
+E   AssertionError: compiled_template_resources.py failed with exit code 1
+E     stdout:
+E     
+E     stderr:
+E     Traceback (most recent call last):
+E       File "REPO_ROOT/tests/data/gold_src/compiled_template_resources.py", line 7, in &lt;module&gt;
+E         import astichi
+E     ModuleNotFoundError: No module named 'astichi'
+E     
+E   assert 1 == 0
+E    +  where 1 = CompletedProcess(args=['REPO_ROOT/.venv-precompiled-p1-312/bin/python', '/Volum...d_template_resources.py", line 7, in &lt;module&gt;\n    import astichi\nModuleNotFoundError: No module named \'astichi\'\n').returncode</failure></testcase><testcase classname="tests.test_ast_goldens" name="test_fixture_outputs_match_goldens[native-compiled_template_resources.py]" time="0.014"><failure message="AssertionError: compiled_template_resources.py failed with exit code 1&#10;  stdout:&#10;  &#10;  stderr:&#10;  Traceback (most recent call last):&#10;    File &quot;REPO_ROOT/tests/data/gold_src/compiled_template_resources.py&quot;, line 7, in &lt;module&gt;&#10;      import astichi&#10;  ModuleNotFoundError: No module named 'astichi'&#10;  &#10;assert 1 == 0&#10; +  where 1 = CompletedProcess(args=['REPO_ROOT/.venv-precompiled-p1-312/bin/python', '/Volum...d_template_resources.py&quot;, line 7, in &lt;module&gt;\n    import astichi\nModuleNotFoundError: No module named \'astichi\'\n').returncode">../../grip-pyrolyze-dev/astichi/tests/test_ast_goldens.py:56: in test_fixture_outputs_match_goldens
+    assert completed.returncode == 0, (
+E   AssertionError: compiled_template_resources.py failed with exit code 1
+E     stdout:
+E     
+E     stderr:
+E     Traceback (most recent call last):
+E       File "REPO_ROOT/tests/data/gold_src/compiled_template_resources.py", line 7, in &lt;module&gt;
+E         import astichi
+E     ModuleNotFoundError: No module named 'astichi'
+E     
+E   assert 1 == 0
+E    +  where 1 = CompletedProcess(args=['REPO_ROOT/.venv-precompiled-p1-312/bin/python', '/Volum...d_template_resources.py", line 7, in &lt;module&gt;\n    import astichi\nModuleNotFoundError: No module named \'astichi\'\n').returncode</failure></testcase></testsuite></testsuites>

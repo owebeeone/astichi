@@ -1,0 +1,88 @@
+....................FFFFFF....                                           [100%]
+=================================== FAILURES ===================================
+_____ test_structural_frontend_accepts_context_neutral_fragments[return 1] _____
+src/astichi/frontend/api.py:305: in compile_ast
+    builtins.compile(owned, file_name, "exec")
+E     File "<astichi-ast>", line 1
+E   SyntaxError: 'return' outside function
+
+The above exception was the direct cause of the following exception:
+tests/test_compiled_template_artifacts.py:180: in test_structural_frontend_accepts_context_neutral_fragments
+    structural = api("compile_ast")(ast.parse(source))
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/astichi/frontend/api.py:307: in compile_ast
+    raise CompiledTemplateFormatError("invalid structural AST field/context shape") from exc
+E   astichi.artifacts.errors.CompiledTemplateFormatError: invalid structural AST field/context shape
+______ test_structural_frontend_accepts_context_neutral_fragments[break] _______
+src/astichi/frontend/api.py:305: in compile_ast
+    builtins.compile(owned, file_name, "exec")
+E     File "<astichi-ast>", line 1
+E   SyntaxError: 'break' outside loop
+
+The above exception was the direct cause of the following exception:
+tests/test_compiled_template_artifacts.py:180: in test_structural_frontend_accepts_context_neutral_fragments
+    structural = api("compile_ast")(ast.parse(source))
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/astichi/frontend/api.py:307: in compile_ast
+    raise CompiledTemplateFormatError("invalid structural AST field/context shape") from exc
+E   astichi.artifacts.errors.CompiledTemplateFormatError: invalid structural AST field/context shape
+_____ test_structural_frontend_accepts_context_neutral_fragments[continue] _____
+src/astichi/frontend/api.py:305: in compile_ast
+    builtins.compile(owned, file_name, "exec")
+E     File "<astichi-ast>", line 1
+E   SyntaxError: 'continue' not properly in loop
+
+The above exception was the direct cause of the following exception:
+tests/test_compiled_template_artifacts.py:180: in test_structural_frontend_accepts_context_neutral_fragments
+    structural = api("compile_ast")(ast.parse(source))
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/astichi/frontend/api.py:307: in compile_ast
+    raise CompiledTemplateFormatError("invalid structural AST field/context shape") from exc
+E   astichi.artifacts.errors.CompiledTemplateFormatError: invalid structural AST field/context shape
+_____ test_structural_frontend_accepts_context_neutral_fragments[yield 1] ______
+src/astichi/frontend/api.py:305: in compile_ast
+    builtins.compile(owned, file_name, "exec")
+E     File "<astichi-ast>", line 1
+E   SyntaxError: 'yield' outside function
+
+The above exception was the direct cause of the following exception:
+tests/test_compiled_template_artifacts.py:180: in test_structural_frontend_accepts_context_neutral_fragments
+    structural = api("compile_ast")(ast.parse(source))
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/astichi/frontend/api.py:307: in compile_ast
+    raise CompiledTemplateFormatError("invalid structural AST field/context shape") from exc
+E   astichi.artifacts.errors.CompiledTemplateFormatError: invalid structural AST field/context shape
+____ test_structural_frontend_accepts_context_neutral_fragments[nonlocal x] ____
+src/astichi/frontend/api.py:305: in compile_ast
+    builtins.compile(owned, file_name, "exec")
+E     File "<astichi-ast>", line 1
+E   SyntaxError: nonlocal declaration not allowed at module level
+
+The above exception was the direct cause of the following exception:
+tests/test_compiled_template_artifacts.py:180: in test_structural_frontend_accepts_context_neutral_fragments
+    structural = api("compile_ast")(ast.parse(source))
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/astichi/frontend/api.py:307: in compile_ast
+    raise CompiledTemplateFormatError("invalid structural AST field/context shape") from exc
+E   astichi.artifacts.errors.CompiledTemplateFormatError: invalid structural AST field/context shape
+_____ test_structural_frontend_accepts_context_neutral_fragments[await x] ______
+src/astichi/frontend/api.py:305: in compile_ast
+    builtins.compile(owned, file_name, "exec")
+E     File "<astichi-ast>", line 1
+E   SyntaxError: 'await' outside function
+
+The above exception was the direct cause of the following exception:
+tests/test_compiled_template_artifacts.py:180: in test_structural_frontend_accepts_context_neutral_fragments
+    structural = api("compile_ast")(ast.parse(source))
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src/astichi/frontend/api.py:307: in compile_ast
+    raise CompiledTemplateFormatError("invalid structural AST field/context shape") from exc
+E   astichi.artifacts.errors.CompiledTemplateFormatError: invalid structural AST field/context shape
+=========================== short test summary info ============================
+FAILED tests/test_compiled_template_artifacts.py::test_structural_frontend_accepts_context_neutral_fragments[return 1]
+FAILED tests/test_compiled_template_artifacts.py::test_structural_frontend_accepts_context_neutral_fragments[break]
+FAILED tests/test_compiled_template_artifacts.py::test_structural_frontend_accepts_context_neutral_fragments[continue]
+FAILED tests/test_compiled_template_artifacts.py::test_structural_frontend_accepts_context_neutral_fragments[yield 1]
+FAILED tests/test_compiled_template_artifacts.py::test_structural_frontend_accepts_context_neutral_fragments[nonlocal x]
+FAILED tests/test_compiled_template_artifacts.py::test_structural_frontend_accepts_context_neutral_fragments[await x]
+6 failed, 24 passed in 0.15s

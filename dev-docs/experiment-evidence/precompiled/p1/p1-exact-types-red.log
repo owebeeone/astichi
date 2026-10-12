@@ -1,0 +1,22 @@
+.......................................FFF                               [100%]
+=================================== FAILURES ===================================
+_________________ test_exact_header_and_root_types[<lambda>0] __________________
+tests/test_compiled_template_artifacts.py:315: in test_exact_header_and_root_types
+    with pytest.raises(astichi.CompiledTemplateError):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE CompiledTemplateError
+_________________ test_exact_header_and_root_types[<lambda>1] __________________
+tests/test_compiled_template_artifacts.py:315: in test_exact_header_and_root_types
+    with pytest.raises(astichi.CompiledTemplateError):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE CompiledTemplateError
+_________________ test_exact_header_and_root_types[<lambda>2] __________________
+tests/test_compiled_template_artifacts.py:315: in test_exact_header_and_root_types
+    with pytest.raises(astichi.CompiledTemplateError):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE CompiledTemplateError
+=========================== short test summary info ============================
+FAILED tests/test_compiled_template_artifacts.py::test_exact_header_and_root_types[<lambda>0]
+FAILED tests/test_compiled_template_artifacts.py::test_exact_header_and_root_types[<lambda>1]
+FAILED tests/test_compiled_template_artifacts.py::test_exact_header_and_root_types[<lambda>2]
+3 failed, 39 passed in 0.15s

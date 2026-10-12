@@ -1,0 +1,26 @@
+................................FF                                       [100%]
+=================================== FAILURES ===================================
+__________________ test_foreign_origin_rejected_before_hooks ___________________
+tests/test_compiled_template_artifacts.py:219: in test_foreign_origin_rejected_before_hooks
+    api("export_compiled_template")(piece)
+src/astichi/artifacts/api.py:64: in export_compiled_template
+    logical_origin(composable.origin.file_name)
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:216: in __getattribute__
+    raise AssertionError("foreign origin hook executed")
+E   AssertionError: foreign origin hook executed
+_______________ test_nested_custom_ast_metaclass_hooks_never_run _______________
+tests/test_compiled_template_artifacts.py:232: in test_nested_custom_ast_metaclass_hooks_never_run
+    api("compile_ast")(tree)
+src/astichi/frontend/api.py:298: in compile_ast
+    preflight_syntax(tree)
+src/astichi/artifacts/codec.py:83: in preflight_syntax
+    if cls in SYNTAX_BY_TYPE or cls in (list, tuple, frozenset):
+       ^^^^^^^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:225: in __hash__
+    raise AssertionError("foreign metaclass hash executed")
+E   AssertionError: foreign metaclass hash executed
+=========================== short test summary info ============================
+FAILED tests/test_compiled_template_artifacts.py::test_foreign_origin_rejected_before_hooks
+FAILED tests/test_compiled_template_artifacts.py::test_nested_custom_ast_metaclass_hooks_never_run
+2 failed, 32 passed in 0.13s

@@ -165,6 +165,7 @@ def register_inventory_template(
     tree: ast.Module,
     origin: CompileOrigin,
     inventory: Inventory,
+    template_key: str | None = None,
 ) -> LowerTemplateBinding:
     """Register existing inventory metadata as one lower-engine template."""
     engine = LowerEngine()
@@ -181,7 +182,7 @@ def register_inventory_template(
     ref_marker_specs = extract_ref_marker_specs(tree)
     unroll_marker_specs = extract_unroll_marker_specs(tree)
     source_summary = _source_summary(origin=origin, record_count=len(record_specs))
-    template_key = template_key_from_source(source)
+    template_key = template_key if template_key is not None else template_key_from_source(source)
     template_id = engine.register_template(
         template_key=template_key,
         source_summary=source_summary,
@@ -1564,6 +1565,9 @@ def composable_template_tree_for_builder(composable: Composable) -> ast.Module:
 
     if not isinstance(composable, BasicComposable):
         return copy_composable_template_ast(composable)
+
+    if composable._template_inputs is not None:
+        composable._template_inputs.check_backend()
 
     binding = composable._lower_template
     if (

@@ -11,6 +11,9 @@
 | `TargetAddress` | Data-driven target address accepted by `builder.target(...)`. |
 | `GeneratedAstCache` | Trusted local cache for opt-in generated executable AST reuse. |
 | `compile` | Parse marker-bearing **source** into a `Composable`. |
+| `compile_ast` | Experimental context-neutral structural frontend; P1 Python backend. |
+| `export_compiled_template`, `load_compiled_template` | Independent compiled build artifacts; see [compiled templates](compiled-templates.md). |
+| `CompiledTemplateError` and its format/compatibility/backend subclasses | Artifact boundary failures, without source fallback. |
 | `build` | Create a **mutable builder** for wiring `Composable` instances. |
 
 ```python

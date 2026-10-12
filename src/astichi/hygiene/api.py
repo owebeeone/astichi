@@ -284,7 +284,8 @@ def rewrite_hygienically(
         preserved_names=preserved_names,
     )
     renamer = _Renamer(classification.preserved)
-    rewritten = renamer.visit(ast.fix_missing_locations(ast.parse(ast.unparse(composable.tree))))
+    from astichi.asttools import clone_ast
+    rewritten = renamer.visit(ast.fix_missing_locations(clone_ast(composable.tree)))
     assert isinstance(rewritten, ast.Module)
     return HygieneResult(
         classification=classification,

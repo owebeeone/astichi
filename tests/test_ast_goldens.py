@@ -41,6 +41,8 @@ def test_golden_fixture_sets_match() -> None:
 
 @pytest.mark.parametrize("case_name", _CASES)
 def test_fixture_outputs_match_goldens(case_name: str) -> None:
+    if case_name == "compiled_template_resources.py" and sys.version_info[:2] not in ((3, 12), (3, 13), (3, 14)):
+        pytest.skip("this artifact-v1 case intentionally supports CPython 3.12–3.14 only")
     actual_pre = _ACTUAL_GOLDENS_ROOT / "pre_materialized" / case_name
     actual_materialized = _ACTUAL_GOLDENS_ROOT / "materialized" / case_name
     actual_pre.parent.mkdir(parents=True, exist_ok=True)

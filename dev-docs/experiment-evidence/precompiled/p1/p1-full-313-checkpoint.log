@@ -1,0 +1,98 @@
+........................................................................ [  2%]
+........................................................................ [  5%]
+........................................................................ [  7%]
+........................................................................ [ 10%]
+........................................................................ [ 13%]
+........................................................................ [ 15%]
+........................................................................ [ 18%]
+........................................................................ [ 21%]
+........................................................................ [ 23%]
+........................................................................ [ 26%]
+........................................................................ [ 28%]
+........................................................................ [ 31%]
+........................................................................ [ 34%]
+........................................................................ [ 36%]
+......ss....ss.......................................................... [ 39%]
+........ss..ss..............ss......ssssssssssssssssssss................ [ 42%]
+..........................ss....ssss.................................... [ 44%]
+........................................................................ [ 47%]
+........................................................................ [ 49%]
+........................................................................ [ 52%]
+........................................................................ [ 55%]
+........................................................................ [ 57%]
+........................................................................ [ 60%]
+........................................................................ [ 63%]
+........................................................................ [ 65%]
+........................ss.............................................. [ 68%]
+........................................................................ [ 71%]
+........................................................................ [ 73%]
+........................................................................ [ 76%]
+........................................................................ [ 78%]
+....................................................ss.................. [ 81%]
+........................................................ssss............ [ 84%]
+........................................................................ [ 86%]
+........................................................................ [ 89%]
+..............................................................ssssssssss [ 92%]
+ssssssssssssssssssssssssssssssssssssssssssss..ss..ssss.................. [ 94%]
+........................................................................ [ 97%]
+........................................................................ [ 99%]
+..                                                                       [100%]
+=============================== warnings summary ===============================
+tests/test_ast_goldens.py: 66 warnings
+  REPO_ROOT/src/astichi/emit/api.py:37: DeprecationWarning: Expr.__init__ missing 1 required positional argument: 'value'. This will become an error in Python 3.15.
+    tree = pickle.loads(raw)  # noqa: S301
+
+tests/test_ast_goldens.py: 116 warnings
+  REPO_ROOT/src/astichi/emit/api.py:37: DeprecationWarning: Call.__init__ missing 1 required positional argument: 'func'. This will become an error in Python 3.15.
+    tree = pickle.loads(raw)  # noqa: S301
+
+tests/test_ast_goldens.py: 260 warnings
+  REPO_ROOT/src/astichi/emit/api.py:37: DeprecationWarning: Name.__init__ missing 1 required positional argument: 'id'. This will become an error in Python 3.15.
+    tree = pickle.loads(raw)  # noqa: S301
+
+tests/test_ast_goldens.py: 40 warnings
+  REPO_ROOT/src/astichi/emit/api.py:37: DeprecationWarning: FunctionDef.__init__ missing 1 required positional argument: 'name'. This will become an error in Python 3.15.
+    tree = pickle.loads(raw)  # noqa: S301
+
+tests/test_ast_goldens.py: 40 warnings
+  REPO_ROOT/src/astichi/emit/api.py:37: DeprecationWarning: FunctionDef.__init__ missing 1 required positional argument: 'args'. This will become an error in Python 3.15.
+    tree = pickle.loads(raw)  # noqa: S301
+
+tests/test_ast_goldens.py::test_fixture_outputs_match_goldens[python-compiled_template_resources.py]
+tests/test_ast_goldens.py::test_fixture_outputs_match_goldens[python-compiled_template_resources.py]
+tests/test_ast_goldens.py::test_fixture_outputs_match_goldens[native-compiled_template_resources.py]
+tests/test_ast_goldens.py::test_fixture_outputs_match_goldens[native-compiled_template_resources.py]
+  REPO_ROOT/src/astichi/emit/api.py:37: DeprecationWarning: ClassDef.__init__ missing 1 required positional argument: 'name'. This will become an error in Python 3.15.
+    tree = pickle.loads(raw)  # noqa: S301
+
+tests/test_ast_goldens.py: 14 warnings
+  REPO_ROOT/src/astichi/emit/api.py:37: DeprecationWarning: Assign.__init__ missing 1 required positional argument: 'value'. This will become an error in Python 3.15.
+    tree = pickle.loads(raw)  # noqa: S301
+
+tests/test_ast_goldens.py: 62 warnings
+  REPO_ROOT/src/astichi/emit/api.py:37: DeprecationWarning: Constant.__init__ missing 1 required positional argument: 'value'. This will become an error in Python 3.15.
+    tree = pickle.loads(raw)  # noqa: S301
+
+tests/test_ast_goldens.py: 22 warnings
+  REPO_ROOT/src/astichi/emit/api.py:37: DeprecationWarning: arg.__init__ missing 1 required positional argument: 'arg'. This will become an error in Python 3.15.
+    tree = pickle.loads(raw)  # noqa: S301
+
+tests/test_ast_goldens.py: 62 warnings
+  REPO_ROOT/src/astichi/emit/api.py:37: DeprecationWarning: Attribute.__init__ missing 1 required positional argument: 'value'. This will become an error in Python 3.15.
+    tree = pickle.loads(raw)  # noqa: S301
+
+tests/test_ast_goldens.py: 62 warnings
+  REPO_ROOT/src/astichi/emit/api.py:37: DeprecationWarning: Attribute.__init__ missing 1 required positional argument: 'attr'. This will become an error in Python 3.15.
+    tree = pickle.loads(raw)  # noqa: S301
+
+tests/test_ast_goldens.py: 64 warnings
+  REPO_ROOT/src/astichi/emit/api.py:37: DeprecationWarning: keyword.__init__ missing 1 required positional argument: 'value'. This will become an error in Python 3.15.
+    tree = pickle.loads(raw)  # noqa: S301
+
+tests/test_ast_goldens.py::test_fixture_outputs_match_goldens[python-defaulted_hole_bindings.py]
+tests/test_ast_goldens.py::test_fixture_outputs_match_goldens[native-defaulted_hole_bindings.py]
+  REPO_ROOT/src/astichi/emit/api.py:37: DeprecationWarning: If.__init__ missing 1 required positional argument: 'test'. This will become an error in Python 3.15.
+    tree = pickle.loads(raw)  # noqa: S301
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+2634 passed, 104 skipped, 814 warnings in 36.22s

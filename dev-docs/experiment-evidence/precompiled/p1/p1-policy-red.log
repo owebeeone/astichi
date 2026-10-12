@@ -1,0 +1,10 @@
+..............................F                                          [100%]
+=================================== FAILURES ===================================
+___________________ test_builder_preserves_structural_policy ___________________
+tests/test_compiled_template_artifacts.py:205: in test_builder_preserves_structural_policy
+    with pytest.raises(astichi.CompiledTemplateBackendError, match="native-rust"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE CompiledTemplateBackendError
+=========================== short test summary info ============================
+FAILED tests/test_compiled_template_artifacts.py::test_builder_preserves_structural_policy
+1 failed, 30 passed in 0.13s

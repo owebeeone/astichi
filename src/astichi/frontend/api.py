@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 from collections.abc import Iterable, Mapping
 
 from astichi.ast_provenance import attach_astichi_source_file
@@ -246,6 +247,10 @@ def compile(
         keep_names=validated_keep_names,
         _lower_template=lower_template,
     )
+    from dataclasses import replace
+    from astichi.artifacts.schema import CompiledTemplateInputs
+    compiled = replace(compiled, _template_inputs=CompiledTemplateInputs(
+        normalized_source_kind, hashlib.sha256(source.encode("utf-8")).hexdigest()))
     if validated_arg_bindings:
         return compiled.bind_identifier(dict(validated_arg_bindings))
     return compiled
@@ -260,6 +265,59 @@ def _maybe_native_compile_validate(source: str, file_name: str) -> None:
     if not native_compile_validation_enabled():
         return
     native_compile_validate_source(source, file_name=file_name)
+
+
+def compile_ast(
+    tree: ast.Module, /, *, file_name: str = "<astichi-ast>",
+    line_number: int = 1, offset: int = 0,
+    arg_names: Mapping[str, str] | None = None,
+    keep_names: Iterable[str] | None = None,
+    source_kind: SourceKind = AUTHORED_SOURCE,
+) -> Composable:
+    """Validate an owned structural clone without rendering/parsing source.
+
+    Locations supplied by the caller are preserved. Origin line/offset describe
+    that supplied coordinate space; this API does not apply source ghost padding.
+    Missing generated locations are filled on the owned clone, never the input.
+    """
+    from astichi.artifacts.api import _check_runtime
+    from astichi.artifacts.codec import SyntaxEncoder, canonical_json, logical_origin, preflight_syntax
+    from astichi.artifacts.errors import CompiledTemplateFormatError
+    from astichi.artifacts.policy import STRUCTURAL_POLICY
+    from astichi.artifacts.schema import CompiledTemplateInputs
+    from astichi.asttools import clone_ast
+    from astichi.lower_engine import register_inventory_template
+
+    _check_runtime()
+    STRUCTURAL_POLICY.check_backend()
+    if type(tree) is not ast.Module:
+        raise CompiledTemplateFormatError("compile_ast requires an exact Module node")
+    logical_origin(file_name)
+    if type(line_number) is not int or line_number < 1 or type(offset) is not int or offset < 0:
+        raise CompiledTemplateFormatError("invalid structural origin location")
+    preflight_syntax(tree)
+    owned = clone_ast(tree)
+    ast.fix_missing_locations(owned)
+    from astichi.artifacts.validation import validate_structural_fields
+    validate_structural_fields(owned)
+    attach_astichi_source_file(owned, file_name)
+    origin = CompileOrigin(file_name, line_number, offset)
+    normalized_kind = normalize_source_kind(source_kind)
+    keeps = _validate_keep_names(keep_names)
+    markers, classification, demands, supplies = _recognize_compile_markers(
+        tree=owned, origin=origin, source_kind=normalized_kind, validated_keep_names=keeps)
+    inventory = build_inventory(owned, markers, demands, supplies)
+    key = "template:" + hashlib.sha256(canonical_json(SyntaxEncoder(owned).snapshot())).hexdigest()[:16]
+    binding = register_inventory_template(source="", tree=owned, origin=origin,
+        inventory=inventory, template_key=key)
+    bindings = _validate_arg_names(arg_names, demands)
+    piece = BasicComposable(tree=owned, origin=origin, markers=markers,
+        classification=classification, demand_ports=demands, supply_ports=supplies,
+        inventory=inventory, keep_names=keeps, _lower_template=binding,
+        _template_inputs=CompiledTemplateInputs(normalized_kind, None, STRUCTURAL_POLICY))
+    if bindings:
+        return piece.bind_identifier(dict(bindings))
+    return piece
 
 
 def _recognize_compile_markers(

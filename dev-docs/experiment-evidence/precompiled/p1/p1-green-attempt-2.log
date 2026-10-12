@@ -1,0 +1,37 @@
+.F.......F....F....F                                                     [100%]
+=================================== FAILURES ===================================
+_________________ test_parser_free_load_bind_copy_and_hygiene __________________
+tests/test_compiled_template_artifacts.py:55: in test_parser_free_load_bind_copy_and_hygiene
+    first = loader(payload)
+            ^^^^^^^^^^^^^^^
+src/astichi/artifacts/api.py:100: in load_compiled_template
+    return _load(artifact)
+           ^^^^^^^^^^^^^^^
+src/astichi/artifacts/api.py:133: in _load
+    raise CompiledTemplateFormatError(f"invalid {name}")
+E   astichi.artifacts.errors.CompiledTemplateFormatError: invalid template_key
+_________________ test_unsupported_export_state[materialized] __________________
+tests/test_compiled_template_artifacts.py:117: in test_unsupported_export_state
+    with pytest.raises(astichi.CompiledTemplateFormatError):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE CompiledTemplateFormatError
+_______ test_corrupt_schema_rejected_before_registration[<lambda>-node] ________
+tests/test_compiled_template_artifacts.py:132: in test_corrupt_schema_rejected_before_registration
+    with pytest.raises(astichi.CompiledTemplateError, match=match):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AssertionError: Regex pattern did not match.
+E     Expected regex: 'node'
+E     Actual message: 'syntax integrity digest mismatch'
+_______________________ test_semantic_mismatch_rejected ________________________
+tests/test_compiled_template_artifacts.py:170: in test_semantic_mismatch_rejected
+    with pytest.raises(astichi.CompiledTemplateFormatError, match="semantic"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AssertionError: Regex pattern did not match.
+E     Expected regex: 'semantic'
+E     Actual message: 'invalid template_key'
+=========================== short test summary info ============================
+FAILED tests/test_compiled_template_artifacts.py::test_parser_free_load_bind_copy_and_hygiene
+FAILED tests/test_compiled_template_artifacts.py::test_unsupported_export_state[materialized]
+FAILED tests/test_compiled_template_artifacts.py::test_corrupt_schema_rejected_before_registration[<lambda>-node]
+FAILED tests/test_compiled_template_artifacts.py::test_semantic_mismatch_rejected
+4 failed, 16 passed in 0.08s

@@ -65,6 +65,7 @@ nav:
       - Glossary: reference/glossary.md
       - Public API: reference/public-api.md
       - "compile()": reference/compile-api.md
+      - Compiled templates: reference/compiled-templates.md
       - Composable, emit & materialize: reference/composable-api.md
       - Builder: reference/builder-api.md
       - Descriptors: reference/descriptor-api.md

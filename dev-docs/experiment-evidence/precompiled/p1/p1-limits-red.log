@@ -1,0 +1,14 @@
+...................................F...                                  [100%]
+=================================== FAILURES ===================================
+__________________ test_aggregate_scalar_budget_before_clone ___________________
+tests/test_compiled_template_artifacts.py:257: in test_aggregate_scalar_budget_before_clone
+    api("compile_ast")(tree)
+src/astichi/frontend/api.py:299: in compile_ast
+    owned = clone_ast(tree)
+            ^^^^^^^^^^^^^^^
+tests/test_compiled_template_artifacts.py:251: in forbidden
+    raise AssertionError("oversized graph reached clone")
+E   AssertionError: oversized graph reached clone
+=========================== short test summary info ============================
+FAILED tests/test_compiled_template_artifacts.py::test_aggregate_scalar_budget_before_clone
+1 failed, 38 passed in 0.14s

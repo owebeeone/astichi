@@ -7,7 +7,10 @@ import os
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import TypeAlias
+from typing import TYPE_CHECKING, TypeAlias
+
+if TYPE_CHECKING:
+    from astichi.artifacts.schema import CompiledTemplateInputs
 
 from astichi.ast_provenance import astichi_source_file
 from astichi.asttools import clone_ast, import_statement_binding_names
@@ -390,6 +393,8 @@ class AssemblyScope:
 
     def add(self, name: str, composable: Composable) -> InstanceHandle:
         """Register a root composable in this scope."""
+        if isinstance(composable, BasicComposable) and composable._template_inputs is not None:
+            composable._template_inputs.check_backend()
         handle = self.builder.add(name, composable)
         self._owner_by_build_prefix[(name,)] = name
         self._append_lower_occurrence((name,), composable)
@@ -1001,6 +1006,8 @@ class AssemblyScope:
 
     def build(self, *, unroll: bool | str = "auto") -> BasicComposable:
         """Build the current scope graph."""
+        from astichi.artifacts.policy import merged_template_inputs
+        merged_template_inputs(self._lower_composable_by_occurrence.values())
         materialized = None
         if unroll in ("auto", False):
             materialized = self._lower_materialize_if_supported()
@@ -1025,6 +1032,8 @@ class AssemblyScope:
     @counted_perf_call("lower_materialize")
     def lower_materialize(self) -> BasicComposable:
         """Materialize the currently supported lower-owned subset."""
+        from astichi.artifacts.policy import merged_template_inputs
+        merged_template_inputs(self._lower_composable_by_occurrence.values())
         materialized = self._lower_materialize_if_supported()
         counters = active_perf_counters()
         if materialized is None:
@@ -1535,7 +1544,12 @@ class AssemblyScope:
             origin=root.origin,
             bound_externals=frozenset(),
             _already_materialized=True,
+            _template_inputs=self._merged_template_inputs(),
         )
+
+    def _merged_template_inputs(self) -> "CompiledTemplateInputs | None":
+        from astichi.artifacts.policy import merged_template_inputs
+        return merged_template_inputs(self._lower_composable_by_occurrence.values())
 
     def _materialize_lower_occurrence_tree(
         self,
