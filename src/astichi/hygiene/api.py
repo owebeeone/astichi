@@ -7,6 +7,8 @@ from collections.abc import Hashable
 from dataclasses import dataclass
 from itertools import count
 
+from astichi.hygiene.plan import plan_scope_collisions
+
 from astichi.asttools import (
     AstichiScopeMap,
     astichi_scope_keep_names,
@@ -404,73 +406,14 @@ def assign_scope_identity(
 
 
 def rename_scope_collisions(scope_analysis: ScopeAnalysis) -> None:
-    """Rename colliding lexical names in-place based on scope identity.
-
-    Issue 006 6c (trust / inheritance model): for names listed in
-    ``scope_analysis.trust_names`` the rule is "user owns the name
-    everywhere it appears with preserved intent" — *every* scope with
-    a preserved occurrence keeps the raw spelling, and only scopes
-    with purely internal bindings of that spelling get renamed. This
-    lets a keep/pass declaration in one scope and an
-    ``astichi_import`` re-projection into another scope co-emit the
-    same literal name, without any scope-threading indirection.
-
-    For names *not* in ``trust_names`` the pre-6c rule applies: the
-    first scope with a preserved occurrence (or the earliest scope if
-    none is preserved) wins; every other scope is renamed with a
-    ``__astichi_scoped_N`` suffix.
-    """
-    grouped: dict[tuple[str, int], list[LexicalOccurrence]] = {}
-    for occurrence in scope_analysis.occurrences:
-        grouped.setdefault(
-            (occurrence.raw_name, occurrence.collision_domain), []
-        ).append(occurrence)
-
-    emitted_counter = count(1)
-    for raw_name, domain in sorted(grouped):
-        occurrences = sorted(grouped[(raw_name, domain)], key=lambda item: item.ordinal)
-        by_scope: dict[int, list[LexicalOccurrence]] = {}
-        for occurrence in occurrences:
-            by_scope.setdefault(occurrence.scope_id.serial, []).append(occurrence)
-        if len(by_scope) <= 1:
-            continue
-        ordered_scopes = sorted(
-            by_scope.items(),
-            key=lambda item: item[1][0].ordinal,
-        )
-        preserved_scopes = {
-            scope_serial
-            for scope_serial, scope_occurrences in ordered_scopes
-            if any(
-                occurrence.role.should_preserve_spelling()
-                for occurrence in scope_occurrences
-            )
-        }
-        is_trusted = raw_name in scope_analysis.trust_names
-        if is_trusted:
-            kept_scopes = preserved_scopes
-        else:
-            first_preserved = next(
-                (
-                    scope_serial
-                    for scope_serial, _ in ordered_scopes
-                    if scope_serial in preserved_scopes
-                ),
-                None,
-            )
-            keep_scope_serial = (
-                first_preserved if first_preserved is not None else ordered_scopes[0][0]
-            )
-            kept_scopes = {keep_scope_serial}
-        for scope_serial, scope_occurrences in ordered_scopes:
-            emitted_name = raw_name
-            if scope_serial not in kept_scopes:
-                emitted_name = f"{raw_name}__astichi_scoped_{next(emitted_counter)}"
-            for occurrence in scope_occurrences:
-                if isinstance(occurrence.node, ast.Name):
-                    occurrence.node.id = emitted_name
-                elif isinstance(occurrence.node, ast.arg):
-                    occurrence.node.arg = emitted_name
+    """Apply shared collision decisions to the ordinary Python backend tree."""
+    occurrences = {occurrence.ordinal: occurrence for occurrence in scope_analysis.occurrences}
+    for decision in plan_scope_collisions(scope_analysis):
+        occurrence = occurrences[decision.ordinal]
+        if isinstance(occurrence.node, ast.Name):
+            occurrence.node.id = decision.emitted_name
+        elif isinstance(occurrence.node, ast.arg):
+            occurrence.node.arg = decision.emitted_name
 
 
 def _collect_identifier_suffix_preserved(

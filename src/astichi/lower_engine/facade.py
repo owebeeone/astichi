@@ -6,7 +6,7 @@ import ast
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from types import ModuleType
-from typing import Any
+from typing import Any, TYPE_CHECKING
 
 from astichi.asttools import clone_ast
 from astichi.asttools.shapes import (
@@ -103,6 +103,10 @@ from astichi.model.semantics import (
 )
 
 
+if TYPE_CHECKING:
+    from astichi.artifacts.native_bridge import ArtifactTemplateBinding
+
+
 @dataclass(frozen=True, slots=True)
 class LowerTemplateBinding:
     """Internal link between a Python facade composable and lower metadata."""
@@ -138,6 +142,7 @@ class LowerTemplateBinding:
     )
     native_source: str | None = field(default=None, repr=False, compare=False)
     native_origin: CompileOrigin | None = field(default=None, repr=False, compare=False)
+    artifact_binding: ArtifactTemplateBinding | None = field(default=None, repr=False, compare=False)
 
     def has_native_lower_package(self) -> bool:
         """Return whether a native-owned lower package is attached."""
@@ -243,15 +248,84 @@ def _inventory_with_fallback_bindings(tree: ast.Module, inventory: Inventory) ->
     merged = MutableInventory()
     for record in inventory.records.values():
         merged.add_existing_record(record)
+    # Native source inventories already include dormant fallback bindings.
+    # Identify the exact site/resource, rather than treating its projection ID
+    # as another declaration when enriching it for structural restoration.
+    existing_sites = {(record.kind, record.locator, record.name.logical_name())
+                      for record in inventory.records.values()}
     next_id = len(merged.records) + 1
     for record in bindings.records.values():
         if not isinstance(record.payload, PortInventoryPayload):
             continue
+        site = (record.kind, record.locator, record.name.logical_name())
+        if site in existing_sites:
+            continue
+        existing_sites.add(site)
         while f"#{next_id}" in merged.records:
             next_id += 1
         merged.add_existing_record(replace(record, record_id=f"#{next_id}"))
         next_id += 1
     return merged.freeze()
+
+
+def register_saved_package_template(*, tree: ast.Module, origin: CompileOrigin,
+                                    package_snapshot: dict[str, object]) -> LowerTemplateBinding:
+    """Import complete saved metadata into a fresh Python mirror, retaining IDs."""
+    package = package_from_snapshot(package_snapshot)
+    engine = LowerEngine()
+    bundle = ensure_current_surface_bundle(engine)
+    _, records = _projection_inventory_from_package(tree=tree, origin=origin, package=package)
+    specs = _native_specs_from_package(engine=engine, package=package, fallback_binding=None,
+                                      projection_records=records)
+    template_id = engine.register_template(template_key=package.template_key, source_summary=package.source_summary,
+        records=specs.record_specs, scopes=specs.scope_specs, markers=specs.marker_specs,
+        pyimport_markers=specs.pyimport_marker_specs, comment_markers=specs.comment_marker_specs,
+        ref_markers=specs.ref_marker_specs, unroll_markers=specs.unroll_marker_specs)
+    return LowerTemplateBinding(engine=engine, template_id=template_id, template_key=package.template_key,
+        source_summary=package.source_summary, record_specs=specs.record_specs, scope_specs=specs.scope_specs,
+        marker_specs=specs.marker_specs, pyimport_marker_specs=specs.pyimport_marker_specs,
+        comment_marker_specs=specs.comment_marker_specs, ref_marker_specs=specs.ref_marker_specs,
+        unroll_marker_specs=specs.unroll_marker_specs, surface_bundle_signature=bundle.bundle_signature,
+        package_v2=package)
+
+
+def register_structural_native_binding(*, tree: ast.Module, origin: CompileOrigin, inventory: Inventory,
+                                       template_key: str,
+                                       package_snapshot: dict[str, object] | None = None) -> LowerTemplateBinding:
+    """Register a complete native module and retain immutable destination inputs."""
+    from astichi.artifacts.codec import SyntaxEncoder, canonical_json
+    from astichi.artifacts.native_bridge import ArtifactTemplateBinding
+    from astichi.lower_engine.native import load_native_extension
+    baseline = register_inventory_template(source="", tree=tree, origin=origin,
+                                            inventory=inventory, template_key=template_key)
+    package_rows = baseline.package_v2.snapshot() if package_snapshot is None else package_snapshot
+    artifact = ArtifactTemplateBinding(canonical_json(SyntaxEncoder(tree).snapshot()),
+        canonical_json(package_rows), origin)
+    module = load_native_extension(required=True)
+    engine_handle = module.engine_create()
+    try:
+        ensure_current_native_surface_bundle(module=module, engine_handle=engine_handle)
+        handle = artifact.register(module, engine_handle)
+        snapshot = module.template_artifact_snapshot(engine_handle, handle)
+    finally:
+        module.engine_close(engine_handle)
+    package = package_from_snapshot(snapshot["package"])
+    engine = LowerEngine()
+    bundle = ensure_current_surface_bundle(engine)
+    _, records = _projection_inventory_from_package(tree=tree, origin=origin, package=package)
+    specs = _native_specs_from_package(engine=engine, package=package, fallback_binding=None,
+                                      projection_records=records)
+    template_id = engine.register_template(template_key=template_key, source_summary=package.source_summary,
+        records=specs.record_specs, scopes=specs.scope_specs, markers=specs.marker_specs,
+        pyimport_markers=specs.pyimport_marker_specs, comment_markers=specs.comment_marker_specs,
+        ref_markers=specs.ref_marker_specs, unroll_markers=specs.unroll_marker_specs)
+    return LowerTemplateBinding(engine=engine, template_id=template_id, template_key=template_key,
+        source_summary=package.source_summary, record_specs=specs.record_specs, scope_specs=specs.scope_specs,
+        marker_specs=specs.marker_specs, pyimport_marker_specs=specs.pyimport_marker_specs,
+        comment_marker_specs=specs.comment_marker_specs, ref_marker_specs=specs.ref_marker_specs,
+        unroll_marker_specs=specs.unroll_marker_specs, surface_bundle_signature=bundle.bundle_signature,
+        package_v2=package, backend=_native_backend_name(module), native_package_snapshot=snapshot["package"],
+        artifact_binding=artifact)
 
 
 def register_native_template_source(
@@ -515,7 +589,9 @@ class NativeTemplateCache:
         cached = self._template_handles_by_key.get(cache_key)
         if cached is not None:
             return cached
-        if binding.native_source is not None and binding.native_origin is not None:
+        if binding.artifact_binding is not None:
+            handle = binding.artifact_binding.register(self.module, self.engine_handle)
+        elif binding.native_source is not None and binding.native_origin is not None:
             handle = self.module.register_template_package_v2_source(
                 self.engine_handle,
                 binding.native_source,
@@ -1570,6 +1646,19 @@ def composable_template_tree_for_builder(composable: Composable) -> ast.Module:
         composable._template_inputs.check_backend()
 
     binding = composable._lower_template
+    if binding is not None and binding.artifact_binding is not None:
+        from astichi.lower_engine.native import load_native_extension, select_lower_engine
+        if select_lower_engine().selected_engine != "python":
+            module = load_native_extension(required=True)
+            engine = module.engine_create()
+            try:
+                ensure_current_native_surface_bundle(module=module, engine_handle=engine)
+                template = binding.artifact_binding.register(module, engine)
+                workspace = module.materialization_workspace_create(engine, template)
+                return module.materialization_workspace_copy_to_python_ast(engine, workspace)
+            finally:
+                module.engine_close(engine)
+        return clone_ast(composable.tree)
     if (
         binding is None
         or binding.native_source is None

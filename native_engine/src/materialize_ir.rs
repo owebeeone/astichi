@@ -431,6 +431,25 @@ fn materialization_workspace_apply_external_overlay_literal(
     substitute_external_literal_in_module(workspace_ref.module_mut(), &external_name, &replacement)
 }
 
+#[pyfunction(name = "materialization_workspace_apply_external_overlay_ast")]
+fn materialization_workspace_apply_external_overlay_ast(
+    py: Python<'_>, mut engine: PyRefMut<'_, EngineHandle>, workspace: PyRef<'_, NativeMaterializationWorkspaceHandle>,
+    state: PyRef<'_, NativeAssemblyStateHandle>, overlay: PyRef<'_, NativeOverlayHandle>, syntax_rows: &Bound<'_,PyAny>,
+) -> PyResult<usize> {
+    engine.ensure_open()?;
+    ensure_owner(engine.owner_id(),workspace.owner_id)?;
+    ensure_owner(engine.owner_id(),state.owner_id())?;
+    ensure_owner(engine.owner_id(),overlay.owner_id())?;
+    if overlay.overlay_state_index()!=state.state_index() { return Err(crate::errors::stale_handle_error("overlay belongs to another native assembly state")); }
+    let name={
+        let item=engine.state(state.state_index())?.overlay(overlay.overlay_index())?;
+        if item.kind()!="external" { return Err(crate::errors::schema_error("structural literal requires external overlay")); }
+        item.source_label().to_string()
+    };
+    let replacement=crate::artifact_codec::decode_expression_rows(py,&mut engine,syntax_rows)?;
+    substitute_external_literal_in_module(engine.workspace_mut(workspace.index)?.module_mut(),&name,&replacement)
+}
+
 #[pyfunction(name = "materialization_workspace_apply_identifier_overlay")]
 fn materialization_workspace_apply_identifier_overlay(
     mut engine: PyRefMut<'_, EngineHandle>,
@@ -486,7 +505,7 @@ fn materialization_workspace_apply_identifier_overlay(
 #[pyo3(signature = (engine, state, external_literals, root_occurrence_index = None, location_policy = "fix_missing"))]
 fn assembly_state_materialize_to_python_ast(
     py: Python<'_>,
-    engine: PyRef<'_, EngineHandle>,
+    mut engine: PyRefMut<'_, EngineHandle>,
     state: PyRef<'_, NativeAssemblyStateHandle>,
     external_literals: &Bound<'_, PyDict>,
     root_occurrence_index: Option<usize>,
@@ -502,7 +521,8 @@ fn assembly_state_materialize_to_python_ast(
         }
         None => default_root_occurrence_index(state_ref)?,
     };
-    let external_literals = parse_external_literals(external_literals)?;
+    let external_literals = parse_external_literals(py,&mut engine,external_literals)?;
+    let state_ref = engine.state(state.state_index())?;
     let mut cache = BTreeMap::new();
     let mut visiting = BTreeSet::new();
     let module = materialize_occurrence_module(
@@ -513,8 +533,11 @@ fn assembly_state_materialize_to_python_ast(
         &mut cache,
         &mut visiting,
     )?;
-    crate::parser_ir::convert_module_artifact(py, "", &module, location_policy)
-        .map(|(artifact, _stats)| artifact)
+    if !engine.artifact_attributes().is_empty() {
+        crate::parser_ir::convert_structural_module(py,&module,engine.artifact_attributes())
+    } else {
+        crate::parser_ir::convert_module_artifact(py,"",&module,location_policy).map(|(artifact,_)| artifact)
+    }
 }
 
 #[pyfunction(name = "materialization_workspace_copy_to_python_ast")]
@@ -528,8 +551,11 @@ fn materialization_workspace_copy_to_python_ast(
     engine.ensure_open()?;
     ensure_owner(engine.owner_id(), workspace.owner_id)?;
     let workspace_ref = engine.workspace(workspace.index)?;
-    crate::parser_ir::convert_module_artifact(py, "", workspace_ref.module(), location_policy)
-        .map(|(artifact, _stats)| artifact)
+    if !engine.artifact_attributes().is_empty() {
+        crate::parser_ir::convert_structural_module(py,workspace_ref.module(),engine.artifact_attributes())
+    } else {
+        crate::parser_ir::convert_module_artifact(py,"",workspace_ref.module(),location_policy).map(|(artifact,_)| artifact)
+    }
 }
 
 #[pyfunction(name = "materialization_workspace_to_source")]
@@ -548,6 +574,7 @@ fn materialization_workspace_to_source(
 
 pub fn register_module_functions(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<NativeMaterializationWorkspaceHandle>()?;
+    m.add_function(wrap_pyfunction!(materialization_workspace_apply_external_overlay_ast,m)?)?;
     m.add_function(wrap_pyfunction!(materialization_workspace_create, m)?)?;
     m.add_function(wrap_pyfunction!(materialization_workspace_snapshot, m)?)?;
     m.add_function(wrap_pyfunction!(
@@ -615,16 +642,17 @@ fn ensure_owner(expected: u64, actual: u64) -> PyResult<()> {
     Ok(())
 }
 
-fn parse_external_literals(dict: &Bound<'_, PyDict>) -> PyResult<BTreeMap<usize, String>> {
-    let mut values = BTreeMap::new();
-    for (key, value) in dict.iter() {
-        let overlay_index = key
-            .extract::<usize>()
-            .map_err(|_| crate::errors::schema_error("external literal keys must be integers"))?;
-        let expression_source = value.extract::<String>().map_err(|_| {
-            crate::errors::schema_error("external literal values must be expression source strings")
-        })?;
-        values.insert(overlay_index, expression_source);
+fn parse_external_literals(py: Python<'_>,engine: &mut EngineHandle,dict: &Bound<'_,PyDict>) -> PyResult<BTreeMap<usize,ast::Expr>> {
+    let mut values=BTreeMap::new();
+    for (key,value) in dict.iter() {
+        let overlay_index=key.extract::<usize>().map_err(|_| crate::errors::schema_error("external literal keys must be integers"))?;
+        let expression=if let Ok(source)=value.extract::<String>() {
+            if !engine.artifact_attributes().is_empty() { return Err(crate::errors::schema_error("structural native templates require typed external literals")); }
+            parse_expression_module(&source,"<astichi-external>")?
+        } else {
+            crate::artifact_codec::decode_expression_rows(py,engine,&value)?
+        };
+        values.insert(overlay_index,expression);
     }
     Ok(values)
 }
@@ -650,7 +678,7 @@ fn materialize_occurrence_module(
     engine: &EngineHandle,
     state: &crate::occurrence_store::NativeAssemblyState,
     occurrence_index: usize,
-    external_literals: &BTreeMap<usize, String>,
+    external_literals: &BTreeMap<usize, ast::Expr>,
     cache: &mut BTreeMap<usize, ast::ModModule>,
     visiting: &mut BTreeSet<usize>,
 ) -> PyResult<ast::ModModule> {
@@ -1009,7 +1037,7 @@ fn apply_materialized_overlay(
     state: &crate::occurrence_store::NativeAssemblyState,
     module: &mut ast::ModModule,
     overlay_index: usize,
-    external_literals: &BTreeMap<usize, String>,
+    external_literals: &BTreeMap<usize, ast::Expr>,
 ) -> PyResult<()> {
     let overlay = state.overlay(overlay_index)?;
     match overlay.kind() {
@@ -1017,8 +1045,7 @@ fn apply_materialized_overlay(
             let expression_source = external_literals.get(&overlay_index).ok_or_else(|| {
                 crate::errors::schema_error("native materializer is missing external literal")
             })?;
-            let replacement = parse_expression_module(expression_source, "<astichi-external>")?;
-            substitute_external_literal_in_module(module, overlay.source_label(), &replacement)?;
+            substitute_external_literal_in_module(module, overlay.source_label(), expression_source)?;
             Ok(())
         }
         "identifier" | "identifier_suffix" => {
@@ -1063,12 +1090,7 @@ fn body_kinds(body: &[ast::Stmt]) -> Vec<&'static str> {
 }
 
 fn pass_statement() -> PyResult<ast::Stmt> {
-    let module = crate::parser_ir::parse_native_module("pass\n", "<astichi-pass>")?;
-    module
-        .body
-        .into_iter()
-        .next()
-        .ok_or_else(|| crate::errors::schema_error("failed to construct pass statement"))
+    Ok(ast::Stmt::Pass(ast::StmtPass { range: Default::default() }))
 }
 
 fn statement_path_for_locator(path: &str) -> PyResult<String> {
@@ -3588,17 +3610,13 @@ fn chain_expr(segments: &[String], ctx: ast::ExprContext) -> PyResult<ast::Expr>
             "native literal astichi_ref path is empty",
         ));
     }
-    let source = format!("{}\n", segments.join("."));
-    let module = crate::parser_ir::parse_native_module(&source, "<astichi-ref>")?;
-    let mut expr = module
-        .body
-        .into_iter()
-        .next()
-        .and_then(|stmt| match stmt {
-            ast::Stmt::Expr(node) => Some(*node.value),
-            _ => None,
-        })
-        .ok_or_else(|| crate::errors::schema_error("failed to build native ref chain"))?;
+    let mut expr=ast::Expr::Name(ast::ExprName {
+        range: Default::default(), id: ast::Identifier::new(segments[0].clone()), ctx: ast::ExprContext::Load,
+    });
+    for segment in &segments[1..] {
+        expr=ast::Expr::Attribute(ast::ExprAttribute { range: Default::default(), value: Box::new(expr),
+            attr: ast::Identifier::new(segment.clone()), ctx: ast::ExprContext::Load });
+    }
     set_ref_chain_context(&mut expr, ctx)?;
     Ok(expr)
 }

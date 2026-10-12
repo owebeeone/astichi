@@ -651,7 +651,7 @@ class AssemblyScope:
         binding = resource.composable._lower_template
         if not isinstance(binding, LowerTemplateBinding):
             return None
-        if binding.native_snapshot is None and (
+        if binding.artifact_binding is None and binding.native_snapshot is None and (
             binding.native_source is None or binding.native_origin is None
         ):
             return None
@@ -989,7 +989,9 @@ class AssemblyScope:
             native_materialize_no_python_fallback_enabled,
         )
 
-        if not native_materialize_no_python_fallback_enabled():
+        from astichi.artifacts.policy import merged_template_inputs
+        strict = merged_template_inputs(self._lower_composable_by_occurrence.values())
+        if not native_materialize_no_python_fallback_enabled() and not (strict is not None and strict.policy is not None):
             return
         if select_effective_lower_engine().selected_engine == "python":
             return
@@ -1315,7 +1317,7 @@ class AssemblyScope:
             or self._native_state_handle is None
         ):
             return None
-        if binding.native_snapshot is None and (
+        if binding.artifact_binding is None and binding.native_snapshot is None and (
             binding.native_source is None or binding.native_origin is None
         ):
             raise TypeError(
@@ -1729,9 +1731,13 @@ class AssemblyScope:
 
         counters = active_perf_counters()
         handoff_transfer = native_handoff_transfer_enabled()
+        from astichi.artifacts.policy import merged_template_inputs
+        inputs = merged_template_inputs(self._lower_composable_by_occurrence.values())
+        strict = inputs is not None and inputs.policy is not None
+        from astichi.artifacts.native_bridge import external_literal_rows
         try:
             external_literals = {
-                overlay_id.index: external_value_to_source(value)
+                overlay_id.index: external_literal_rows(value) if strict else external_value_to_source(value)
                 for overlay_id, value in self._external_value_by_overlay.items()
             }
             if counters is not None and external_literals:
@@ -1757,6 +1763,8 @@ class AssemblyScope:
                         *materialize_args
                     )
         except (TypeError, ValueError, RuntimeError):
+            if strict:
+                raise
             if counters is not None:
                 counters.increment("native_materialize_operation_stream_fallback")
             return None
@@ -1774,6 +1782,7 @@ class AssemblyScope:
             bound_externals=frozenset(),
             _already_materialized=True,
             _executable_handoff_pending=handoff_transfer,
+            _template_inputs=inputs,
         )
 
     def _native_materialization_root(self) -> OccurrenceId | None:

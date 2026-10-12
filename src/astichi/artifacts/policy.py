@@ -15,16 +15,21 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class StructuralTemplatePolicy:
-    """P1 supports Python explicitly; native registration belongs to P2."""
+    """Require real structural ABI support after effective backend selection."""
 
     def check_backend(self) -> None:
         from astichi.lower_engine.native import select_lower_engine
         selected = select_lower_engine().selected_engine
-        if selected != "python":
+        if selected == "python":
+            return
+        from astichi.lower_engine.native import native_capabilities
+        capabilities = native_capabilities() or {}
+        if ("native.compiled_template_artifact.v1" not in capabilities.get("engine_features", ())
+                or type(capabilities.get("structural_payload_abi")) is not int
+                or capabilities["structural_payload_abi"] != 1):
             raise CompiledTemplateBackendError(
-                f"selected backend {selected} lacks native.compiled_template_artifact.v1; "
-                "rebuild the compatible backend tuple or explicitly select python"
-            )
+                f"selected backend {selected} lacks compatible native.compiled_template_artifact.v1/ABI 1; "
+                "rebuild the compatible backend tuple or explicitly select python")
 
     def __deepcopy__(self, memo: dict[int, object]) -> StructuralTemplatePolicy:
         return self

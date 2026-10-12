@@ -1,7 +1,7 @@
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
-pub const VERSION: &str = "1.0.7";
+pub const VERSION: &str = "1.1.4.dev0";
 pub const ABI_SCHEMA_VERSION: u32 = 1;
 pub const BACKEND_LABEL: &str = "rust-pyo3-core";
 
@@ -15,6 +15,7 @@ pub fn snapshot(py: Python<'_>) -> PyResult<Py<PyAny>> {
         "engine_features",
         vec![
             "native.extension.v1",
+            "native.compiled_template_artifact.v1",
             "native.engine_core.v1",
             "native.parser_ir.v1",
             "native.surface_registry.v1",
@@ -61,7 +62,10 @@ pub fn snapshot(py: Python<'_>) -> PyResult<Py<PyAny>> {
     dict.set_item("supported_bundle_schema_versions", vec![1_u32])?;
     dict.set_item("supported_snapshot_schema_versions", vec![1_u32])?;
     dict.set_item("supported_operation_primitives", Vec::<&str>::new())?;
-    dict.set_item("artifact_kinds", vec!["python_ast"])?;
+    dict.set_item("artifact_kinds", vec!["python_ast", "compiled_template"])?;
+    dict.set_item("structural_payload_abi", 1_u32)?;
+    dict.set_item("compiled_template_codec", 1_u32)?;
+    dict.set_item("compiled_template_supported_minors", vec![(3_u32,12_u32),(3_u32,13_u32),(3_u32,14_u32)])?;
     dict.set_item("parser_backend", crate::parser_ir::PARSER_BACKEND)?;
     dict.set_item("parser_grammar_version", "python-3-compatible")?;
     dict.set_item("parsing_releases_gil", true)?;

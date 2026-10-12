@@ -1,6 +1,9 @@
 use pyo3::prelude::*;
 use pyo3::types::PyModule;
 
+mod artifact_codec;
+mod artifact_decode;
+mod structural_lowering;
 mod capabilities;
 mod engine;
 mod errors;
@@ -35,6 +38,8 @@ fn _astichi_native_engine(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(version, m)?)?;
     m.add_function(wrap_pyfunction!(capabilities_py, m)?)?;
     m.add_function(wrap_pyfunction!(self_test, m)?)?;
+    artifact_codec::register_module_functions(m)?;
+    structural_lowering::register_module_functions(m)?;
     engine::register_module_functions(m)?;
     materialize_ir::register_module_functions(m)?;
     occurrence_store::register_module_functions(m)?;

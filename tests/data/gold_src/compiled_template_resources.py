@@ -7,8 +7,9 @@ import os
 import astichi
 from support.golden_case import run_case
 
-# P1 is the explicit Python stage. P2 owns the native version of this gate.
-os.environ["ASTICHI_LOWER_ENGINE"] = "python"
+# The artifact runner owns explicit producer/consumer selection.
+if "ARTIFACT_CONSUMER" not in os.environ:
+    os.environ["ASTICHI_LOWER_ENGINE"] = "python"
 
 SOURCES = {
     "root": "astichi_hole(body)",

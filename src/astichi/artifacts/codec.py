@@ -252,6 +252,7 @@ class SyntaxEncoder:
     def __init__(self, tree: ast.Module) -> None:
         self.nodes: list[dict[str, object]] = []
         self.ids: dict[int, int] = {}
+        self.singleton_ids: dict[tuple[type[ast.AST], bytes], int] = {}
         self.values = ValueCodec(self)
         self.reference(tree)
 
@@ -262,16 +263,23 @@ class SyntaxEncoder:
         new_nodes = []
         for current in ordered:
             if id(current) not in self.ids:
+                singleton_key = None
+                if type(current) in SINGLETON_NODE_TYPES:
+                    _, attributes = _node_values(current)
+                    singleton_key = (type(current), canonical_json(self.values.encode(attributes)))
+                    existing = self.singleton_ids.get(singleton_key)
+                    if existing is not None:
+                        self.ids[id(current)] = existing
+                        continue
                 self.ids[id(current)] = len(self.nodes)
+                if singleton_key is not None:
+                    self.singleton_ids[singleton_key] = len(self.nodes)
                 self.nodes.append({})
                 new_nodes.append(current)
         if len(self.nodes) > MAX_SYNTAX_NODES:
             raise CompiledTemplateFormatError("syntax node count exceeds 100000")
         for current in new_nodes:
             fields, attrs = _node_values(current)
-            # Singleton context/operator locations are not source occurrences.
-            if type(current) in SINGLETON_NODE_TYPES:
-                attrs = {}
             self.nodes[self.ids[id(current)]] = {
                 "id": self.ids[id(current)], "kind": type(current).__name__,
                 "fields": {name: self.values.encode(value) for name, value in fields.items()},

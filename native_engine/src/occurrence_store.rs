@@ -33,8 +33,8 @@ impl NativeTemplate {
         module: Option<ast::ModModule>,
         locator_base: usize,
     ) -> Self {
-        let template_key = package.strings[1].clone();
-        let source_summary = package.strings[2].clone();
+        let template_key = package.strings[package.template_key_id].clone();
+        let source_summary = package.strings[package.source_summary_id].clone();
         let locators = package
             .locators
             .iter()
@@ -591,6 +591,10 @@ pub(crate) fn register_template_package(
     package: PackageBuilder,
     module: Option<ast::ModModule>,
 ) -> PyResult<NativeTemplateHandle> {
+    register_template_package_mut(&mut engine, package, module)
+}
+
+pub(crate) fn register_template_package_mut(engine: &mut EngineHandle, package: PackageBuilder, module: Option<ast::ModModule>) -> PyResult<NativeTemplateHandle> {
     engine.ensure_open()?;
     if engine.surface_bundle().is_none() {
         return Err(crate::errors::schema_error(

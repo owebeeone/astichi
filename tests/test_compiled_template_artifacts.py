@@ -159,6 +159,7 @@ def test_backend_never_falls_back(monkeypatch):
     from types import SimpleNamespace
     monkeypatch.setattr(native, "select_lower_engine", lambda: SimpleNamespace(
         selected_engine="native-rust", requested_engine="native-rust"))
+    monkeypatch.setattr(native, "native_capabilities", lambda: {"engine_features": ()})
     for call, value in ((loader, payload), (compiler, tree)):
         with pytest.raises(astichi.CompiledTemplateBackendError, match="native-rust"):
             call(value)
@@ -209,6 +210,7 @@ def test_builder_preserves_structural_policy(monkeypatch):
     from astichi.lower_engine import native
     from types import SimpleNamespace
     monkeypatch.setattr(native, "select_lower_engine", lambda: SimpleNamespace(selected_engine="native-rust"))
+    monkeypatch.setattr(native, "native_capabilities", lambda: {"engine_features": ()})
     with pytest.raises(astichi.CompiledTemplateBackendError, match="native-rust"):
         combined.to_executable_ast()
 

@@ -6,6 +6,14 @@ use rustpython_parser::text_size::TextRange;
 use rustpython_parser::Parse;
 use std::collections::BTreeMap;
 use std::time::Instant;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static PARSER_ENTRIES: AtomicU64 = AtomicU64::new(0);
+
+#[pyfunction]
+fn parser_entry_count() -> u64 {
+    PARSER_ENTRIES.load(Ordering::Relaxed)
+}
 
 pub const PARSER_BACKEND: &str = "rustpython-parser 0.4.0";
 
@@ -116,6 +124,7 @@ impl LowerComposable {
 }
 
 fn parse_native(source: &str, filename: &str) -> Result<ast::ModModule, String> {
+    PARSER_ENTRIES.fetch_add(1, Ordering::Relaxed);
     ast::ModModule::parse(source, filename).map_err(|err| err.to_string())
 }
 
@@ -269,6 +278,7 @@ pub fn register_module_functions(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(to_source, m)?)?;
     m.add_function(wrap_pyfunction!(bench_parse_convert, m)?)?;
     m.add_function(wrap_pyfunction!(parser_backend, m)?)?;
+    m.add_function(wrap_pyfunction!(parser_entry_count, m)?)?;
     Ok(())
 }
 
@@ -302,22 +312,46 @@ pub(crate) fn convert_module_artifact(
     }
 }
 
+pub(crate) fn convert_structural_module(py: Python<'_>, module: &ast::ModModule, attributes: &BTreeMap<u32, String>) -> PyResult<Py<PyAny>> {
+    let mut emitter=Emitter::new(py,"",false)?;
+    emitter.artifact_attributes=attributes.clone();
+    let object=emitter.module(module)?;
+    Ok(emitter.ast_mod.getattr("fix_missing_locations")?.call1((object,))?.unbind())
+}
+
+pub(crate) fn convert_structural_view(
+    py: Python<'_>, module: &ast::ModModule, attributes: &BTreeMap<u32, String>,
+) -> PyResult<(Py<PyAny>, Vec<(Py<PyAny>, u32)>)> {
+    let mut emitter = Emitter::new(py, "", false)?;
+    emitter.record_addresses = true;
+    emitter.artifact_attributes = attributes.clone();
+    let object = emitter.module(module)?;
+    let object = emitter.ast_mod.getattr("fix_missing_locations")?.call1((object,))?.unbind();
+    Ok((object, emitter.addresses.into_inner()))
+}
+
 struct Emitter<'py> {
+    addresses: std::cell::RefCell<Vec<(Py<PyAny>, u32)>>,
+    record_addresses: bool,
     py: Python<'py>,
     ast_mod: Bound<'py, PyModule>,
     source_map: SourceMap,
     set_locations: bool,
     stats: EmitStats,
+    artifact_attributes: BTreeMap<u32, String>,
 }
 
 impl<'py> Emitter<'py> {
     fn new(py: Python<'py>, source: &str, set_locations: bool) -> PyResult<Self> {
         Ok(Self {
             py,
+            addresses: std::cell::RefCell::new(Vec::new()),
+            record_addresses: false,
             ast_mod: py.import("ast")?,
             source_map: SourceMap::new(source),
             set_locations,
             stats: EmitStats::default(),
+            artifact_attributes: BTreeMap::new(),
         })
     }
 
@@ -378,7 +412,19 @@ impl<'py> Emitter<'py> {
         Ok(obj)
     }
 
+    fn set_artifact_attributes(&self, obj: &Bound<'_, PyAny>, range: TextRange) -> PyResult<bool> {
+        if self.record_addresses {
+            self.addresses.borrow_mut().push((obj.clone().unbind(), range.start().to_u32()));
+        }
+        if let Some(encoded) = self.artifact_attributes.get(&range.start().to_u32()) {
+            self.py.import("astichi.artifacts.native_bridge")?.getattr("apply_attributes")?.call1((obj, encoded))?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     fn set_location(&mut self, obj: &Bound<'py, PyAny>, range: TextRange) -> PyResult<()> {
+        if self.set_artifact_attributes(obj, range)? { return Ok(()); }
         if !self.set_locations {
             return Ok(());
         }
@@ -396,7 +442,9 @@ impl<'py> Emitter<'py> {
     fn module(&mut self, module: &ast::ModModule) -> PyResult<Py<PyAny>> {
         let body = self.stmt_list(&module.body)?;
         let type_ignores = self.type_ignore_list(&module.type_ignores)?;
-        Ok(self.call_ast("Module", (body, type_ignores))?.unbind())
+        let obj=self.call_ast("Module", (body, type_ignores))?;
+        self.set_artifact_attributes(&obj,module.range)?;
+        Ok(obj.unbind())
     }
 
     fn stmt_list(&mut self, stmts: &[ast::Stmt]) -> PyResult<Py<PyAny>> {
@@ -925,7 +973,7 @@ impl<'py> Emitter<'py> {
         let kw_defaults = self.kw_defaults(&args.kwonlyargs)?;
         let kwarg = self.optional_arg(args.kwarg.as_ref())?;
         let defaults = self.positional_defaults(&args.posonlyargs, &args.args)?;
-        Ok(self
+        let obj = self
             .call_ast(
                 "arguments",
                 (
@@ -937,8 +985,9 @@ impl<'py> Emitter<'py> {
                     kwarg,
                     defaults,
                 ),
-            )?
-            .unbind())
+            )?;
+        self.set_artifact_attributes(&obj,args.range)?;
+        Ok(obj.unbind())
     }
 
     fn arg_with_default_defs(&mut self, args: &[ast::ArgWithDefault]) -> PyResult<Py<PyAny>> {
@@ -1016,10 +1065,9 @@ impl<'py> Emitter<'py> {
                 Some(expr) => self.expr(expr)?,
                 None => self.none(),
             };
-            converted.push(
-                self.call_ast("withitem", (context_expr, optional_vars))?
-                    .unbind(),
-            );
+            let obj=self.call_ast("withitem", (context_expr, optional_vars))?;
+            self.set_artifact_attributes(&obj,item.range)?;
+            converted.push(obj.unbind());
         }
         self.list(converted)
     }
@@ -1031,10 +1079,9 @@ impl<'py> Emitter<'py> {
             let iter = self.expr(&comprehension.iter)?;
             let ifs = self.expr_list(&comprehension.ifs)?;
             let is_async = if comprehension.is_async { 1 } else { 0 };
-            converted.push(
-                self.call_ast("comprehension", (target, iter, ifs, is_async))?
-                    .unbind(),
-            );
+            let obj=self.call_ast("comprehension", (target, iter, ifs, is_async))?;
+            self.set_artifact_attributes(&obj,comprehension.range)?;
+            converted.push(obj.unbind());
         }
         self.list(converted)
     }
@@ -1062,10 +1109,9 @@ impl<'py> Emitter<'py> {
             let pattern = self.pattern(&case.pattern)?;
             let guard = self.optional_expr(case.guard.as_ref())?;
             let body = self.stmt_list(&case.body)?;
-            converted.push(
-                self.call_ast("match_case", (pattern, guard, body))?
-                    .unbind(),
-            );
+            let obj=self.call_ast("match_case", (pattern, guard, body))?;
+            self.set_artifact_attributes(&obj,case.range)?;
+            converted.push(obj.unbind());
         }
         self.list(converted)
     }
@@ -1178,10 +1224,9 @@ impl<'py> Emitter<'py> {
         for type_ignore in type_ignores {
             match type_ignore {
                 ast::TypeIgnore::TypeIgnore(node) => {
-                    converted.push(
-                        self.call_ast("TypeIgnore", (node.lineno.to_u32(), node.tag.clone()))?
-                            .unbind(),
-                    );
+                    let obj=self.call_ast("TypeIgnore", (node.lineno.to_u32(), node.tag.clone()))?;
+                    self.set_artifact_attributes(&obj,node.range)?;
+                    converted.push(obj.unbind());
                 }
             }
         }
@@ -1262,11 +1307,7 @@ impl<'py> Emitter<'py> {
             ast::Constant::Str(value) => Ok(value.clone().into_pyobject(self.py)?.unbind().into()),
             ast::Constant::Bytes(value) => Ok(PyBytes::new(self.py, value).into_any().unbind()),
             ast::Constant::Int(value) => {
-                let builtins = self.py.import("builtins")?;
-                Ok(builtins
-                    .getattr("int")?
-                    .call1((value.to_string(),))?
-                    .unbind())
+                Ok(self.py.import("astichi.artifacts.scalars")?.getattr("decimal_to_integer")?.call1((value.to_string(),))?.unbind())
             }
             ast::Constant::Tuple(values) => {
                 let mut items = Vec::with_capacity(values.len());

@@ -222,11 +222,32 @@ class BasicComposable(Composable):
 
         from astichi.materialize import to_executable_ast
 
+        if self._template_inputs is not None and self._template_inputs.policy is not None:
+            return self.materialize().to_executable_ast()
         return to_executable_ast(self)
 
     def materialize(self) -> "BasicComposable":
+        if self._template_inputs is not None and self._template_inputs.policy is not None:
+            self._template_inputs.check_backend()
+            from astichi.lower_engine.native import select_lower_engine
+            if select_lower_engine().selected_engine != "python" and not self._already_materialized:
+                from astichi.assembler.scope import AssemblyScope
+                from astichi.builder.handles import BuilderHandle
+                scope = AssemblyScope(BuilderHandle())
+                try:
+                    piece = self
+                    if self._lower_template is None:
+                        from dataclasses import replace
+                        fresh = _rebuild_composable(tree=clone_ast(self.tree), origin=self.origin,
+                            bound_externals=self.bound_externals, arg_bindings=self.arg_bindings,
+                            keep_names=self.keep_names, template_inputs=self._template_inputs)
+                        piece = replace(self, _lower_template=fresh._lower_template)
+                    scope.add("Root", piece)
+                    return scope.build()
+                finally:
+                    if scope._native_module is not None:
+                        scope._native_module.engine_close(scope._native_engine_handle)
         from astichi.materialize import materialize_composable
-
         return materialize_composable(self)
 
     def describe(self) -> "ComposableDescription":
@@ -560,13 +581,13 @@ def _try_native_bind(
                 "external",
                 name,
             )
-            module.materialization_workspace_apply_external_overlay_literal(
-                engine,
-                workspace,
-                state,
-                overlay,
-                external_value_to_source(value),
-            )
+            if piece._lower_template.artifact_binding is not None:
+                from astichi.artifacts.native_bridge import external_literal_rows
+                module.materialization_workspace_apply_external_overlay_ast(
+                    engine, workspace, state, overlay, external_literal_rows(value))
+            else:
+                module.materialization_workspace_apply_external_overlay_literal(
+                    engine, workspace, state, overlay, external_value_to_source(value))
         _increment_counter("native_specialize_bind")
         return _native_reproject_specialized(
             piece,
@@ -651,6 +672,7 @@ def _try_native_keep_names(
         keep_names=keep_names,
         _lower_template=piece._lower_template,
         _already_materialized=piece._already_materialized,
+        _template_inputs=piece._template_inputs,
     )
 
 
@@ -661,8 +683,9 @@ def _native_specialization_session(
     if not _can_native_specialize(piece):
         return None
     assert binding is not None
-    assert binding.native_source is not None
-    assert binding.native_origin is not None
+    if binding.artifact_binding is None:
+        assert binding.native_source is not None
+        assert binding.native_origin is not None
     from astichi.lower_engine import ensure_current_native_surface_bundle
     from astichi.lower_engine.native import load_native_extension
 
@@ -675,12 +698,12 @@ def _native_specialization_session(
             module=module,
             engine_handle=engine,
         )
-        template = module.register_template_package_v2_source(
-            engine,
-            binding.native_source,
-            binding.native_origin.file_name,
-            binding.native_origin.line_number,
-        )
+        if binding.artifact_binding is not None:
+            template = binding.artifact_binding.register(module, engine)
+        else:
+            template = module.register_template_package_v2_source(
+                engine, binding.native_source, binding.native_origin.file_name,
+                binding.native_origin.line_number)
         workspace = module.materialization_workspace_create(engine, template)
     except Exception:
         module.engine_close(engine)
@@ -694,7 +717,7 @@ def _can_native_specialize(piece: BasicComposable) -> bool:
         return False
     if not getattr(binding, "backend", "").startswith("native-"):
         return False
-    if binding.native_source is None or binding.native_origin is None:
+    if binding.artifact_binding is None and (binding.native_source is None or binding.native_origin is None):
         return False
     from astichi.lower_engine.native import select_lower_engine
 
@@ -753,12 +776,19 @@ def _native_reproject_specialized(
     from astichi.lower_engine import register_native_template_source_direct
 
     tree = module.materialization_workspace_copy_to_python_ast(engine, workspace)
-    source = f"{module.materialization_workspace_to_source(engine, workspace)}\n"
-    lower_template, inventory = register_native_template_source_direct(
-        source=source,
-        origin=piece.origin,
-        tree=tree,
-    )
+    if piece._lower_template.artifact_binding is not None:
+        from astichi.model.inventory import build_inventory
+        from astichi.lower_engine.facade import register_structural_native_binding
+        from astichi.artifacts.codec import SyntaxEncoder, canonical_json
+        import hashlib
+        markers = recognize_markers(tree)
+        classification = analyze_names(BasicComposable(tree=tree, origin=piece.origin, markers=markers), mode="permissive", preserved_names=keep_names)
+        inventory = build_inventory(tree, markers, extract_demand_ports(markers, classification), extract_supply_ports(markers))
+        key = "template:" + hashlib.sha256(canonical_json(SyntaxEncoder(tree).snapshot())).hexdigest()[:16]
+        lower_template = register_structural_native_binding(tree=tree, origin=piece.origin, inventory=inventory, template_key=key)
+    else:
+        source = f"{module.materialization_workspace_to_source(engine, workspace)}\n"
+        lower_template, inventory = register_native_template_source_direct(source=source, origin=piece.origin, tree=tree)
     markers = recognize_markers(tree)
     provisional = BasicComposable(
         tree=tree,
@@ -793,6 +823,7 @@ def _native_reproject_specialized(
         arg_bindings=arg_bindings,
         keep_names=keep_names,
         _lower_template=lower_template,
+        _template_inputs=piece._template_inputs,
     )
 
 
@@ -832,13 +863,20 @@ def _rebuild_composable(
     demand_ports = extract_demand_ports(markers, classification)
     supply_ports = extract_supply_ports(markers)
     inventory = build_inventory(tree, markers, demand_ports, supply_ports)
-    registration_source = f"{ast.unparse(tree)}\n"
-    lower_template = _register_lower_template(
-        source=registration_source,
-        tree=tree,
-        origin=origin,
-        inventory=inventory,
-    )
+    if template_inputs is not None and template_inputs.policy is not None:
+        from astichi.lower_engine.native import select_lower_engine
+        from astichi.lower_engine.facade import register_structural_native_binding, register_inventory_template
+        from astichi.artifacts.codec import SyntaxEncoder, canonical_json
+        import hashlib
+        key = "template:" + hashlib.sha256(canonical_json(SyntaxEncoder(tree).snapshot())).hexdigest()[:16]
+        registration = register_inventory_template if select_lower_engine().selected_engine == "python" else register_structural_native_binding
+        if registration is register_inventory_template:
+            lower_template = registration(source="",tree=tree,origin=origin,inventory=inventory,template_key=key)
+        else:
+            lower_template = registration(tree=tree,origin=origin,inventory=inventory,template_key=key)
+    else:
+        registration_source = f"{ast.unparse(tree)}\n"
+        lower_template = _register_lower_template(source=registration_source, tree=tree, origin=origin, inventory=inventory)
     return BasicComposable(
         tree=tree,
         origin=origin,

@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
@@ -18,6 +20,7 @@ pub struct EngineHandle {
     templates: Vec<NativeTemplate>,
     states: Vec<NativeAssemblyState>,
     workspaces: Vec<NativeMaterializationWorkspace>,
+    artifact_attributes: BTreeMap<u32, String>,
 }
 
 impl EngineHandle {
@@ -32,7 +35,18 @@ impl EngineHandle {
             templates: Vec::new(),
             states: Vec::new(),
             workspaces: Vec::new(),
+            artifact_attributes: BTreeMap::new(),
         }
+    }
+
+    pub(crate) fn next_artifact_offset(&self) -> PyResult<u32> {
+        self.artifact_attributes.keys().next_back().copied().unwrap_or(0x80000000).checked_add(2).ok_or_else(|| crate::errors::schema_error("native artifact location capacity exceeded"))
+    }
+
+    pub(crate) fn artifact_attributes(&self) -> &BTreeMap<u32, String> { &self.artifact_attributes }
+
+    pub(crate) fn install_artifact_attributes(&mut self, attributes: BTreeMap<u32, String>) {
+        self.artifact_attributes.extend(attributes);
     }
 
     pub fn owner_id(&self) -> u64 {

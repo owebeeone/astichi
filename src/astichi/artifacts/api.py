@@ -213,8 +213,16 @@ def _load(artifact: bytes) -> BasicComposable:
     from astichi.lower_engine import register_inventory_template
     binding = register_inventory_template(source="", tree=tree, origin=piece.origin,
         inventory=piece.inventory, template_key=body["template_key"])
-    if normalize_package_snapshot(binding.package_v2.snapshot()) != package:
+    from astichi.lower_engine.package_correspondence import packages_correspond
+    if not packages_correspond(package, normalize_package_snapshot(binding.package_v2.snapshot())):
         raise CompiledTemplateFormatError("semantic lower-package correspondence mismatch")
+    from astichi.lower_engine.facade import register_saved_package_template
+    binding = register_saved_package_template(tree=tree, origin=piece.origin, package_snapshot=package)
+    from astichi.lower_engine.native import select_lower_engine
+    if select_lower_engine().selected_engine != "python":
+        from astichi.lower_engine.facade import register_structural_native_binding
+        binding = register_structural_native_binding(tree=tree, origin=piece.origin,
+            inventory=piece.inventory, template_key=body["template_key"], package_snapshot=package)
     return replace(piece, _lower_template=binding)
 
 

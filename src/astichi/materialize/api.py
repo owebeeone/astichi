@@ -3663,104 +3663,10 @@ def to_executable_ast(composable: BasicComposable) -> ast.Module:
     return tree
 
 
-@dataclass(frozen=True)
-class _CommentRenderRecord:
-    payload: str
-    src_file: str
-    lineno: int
-
-
 def _emit_commented_tree(tree: ast.Module) -> str:
-    text = ast.unparse(tree)
-    if not text.endswith("\n"):
-        text += "\n"
-    records = _comment_render_records(tree)
-    if not records:
-        return text
+    from astichi.materialize.comments import emit_commented_tree
 
-    reparsed = ast.parse(text)
-    spans = _comment_statement_spans(reparsed)
-    if len(records) != len(spans):
-        raise AssertionError(
-            "comment render mismatch: materialized AST and unparsed source "
-            f"have {len(records)} vs {len(spans)} astichi_comment statements"
-        )
-
-    lines = text.splitlines()
-    for record, (start, end) in reversed(tuple(zip(records, spans, strict=True))):
-        indent = _leading_whitespace(lines[start])
-        lines[start : end + 1] = _render_comment_lines(record, indent)
-    return "\n".join(lines) + "\n"
-
-
-def _comment_render_records(tree: ast.AST) -> tuple[_CommentRenderRecord, ...]:
-    records: list[_CommentRenderRecord] = []
-
-    class _Collector(ast.NodeVisitor):
-        def visit_Expr(self, node: ast.Expr) -> None:
-            if _is_comment_marker(node.value):
-                assert isinstance(node.value, ast.Call)
-                records.append(_comment_render_record(node, node.value))
-                return
-            self.generic_visit(node)
-
-    _Collector().visit(tree)
-    return tuple(records)
-
-
-def _comment_statement_spans(tree: ast.AST) -> tuple[tuple[int, int], ...]:
-    spans: list[tuple[int, int]] = []
-
-    class _Collector(ast.NodeVisitor):
-        def visit_Expr(self, node: ast.Expr) -> None:
-            if _is_comment_marker(node.value):
-                start = max((getattr(node, "lineno", 1) or 1) - 1, 0)
-                end_lineno = getattr(node, "end_lineno", None)
-                end = max((end_lineno or getattr(node, "lineno", 1) or 1) - 1, start)
-                spans.append((start, end))
-                return
-            self.generic_visit(node)
-
-    _Collector().visit(tree)
-    return tuple(spans)
-
-
-def _comment_render_record(stmt: ast.Expr, call: ast.Call) -> _CommentRenderRecord:
-    payload = _comment_payload(call)
-    src_file = astichi_source_file(call) or astichi_source_file(stmt) or "<astichi>"
-    lineno = getattr(call, "lineno", None) or getattr(stmt, "lineno", 0) or 0
-    return _CommentRenderRecord(
-        payload=(
-            payload.replace("{__file__}", src_file)
-            .replace("{__line__}", str(lineno))
-        ),
-        src_file=src_file,
-        lineno=lineno,
-    )
-
-
-def _comment_payload(call: ast.Call) -> str:
-    if len(call.args) != 1:
-        raise AssertionError("astichi_comment marker reached render with bad arity")
-    payload = call.args[0]
-    if not isinstance(payload, ast.Constant) or not isinstance(payload.value, str):
-        raise AssertionError("astichi_comment marker reached render with non-string payload")
-    return payload.value
-
-
-def _render_comment_lines(
-    record: _CommentRenderRecord,
-    indent: str,
-) -> list[str]:
-    payload = record.payload.replace("\r\n", "\n").replace("\r", "\n")
-    return [
-        f"{indent}#" if line == "" else f"{indent}# {line}"
-        for line in payload.split("\n")
-    ]
-
-
-def _leading_whitespace(line: str) -> str:
-    return line[: len(line) - len(line.lstrip())]
+    return emit_commented_tree(tree)
 
 
 def _prefix_shell_refs_in_body(body: list[ast.stmt], prefix: RefPath) -> None:

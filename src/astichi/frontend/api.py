@@ -310,6 +310,10 @@ def compile_ast(
     key = "template:" + hashlib.sha256(canonical_json(SyntaxEncoder(owned).snapshot())).hexdigest()[:16]
     binding = register_inventory_template(source="", tree=owned, origin=origin,
         inventory=inventory, template_key=key)
+    from astichi.lower_engine.native import select_lower_engine
+    if select_lower_engine().selected_engine != "python":
+        from astichi.lower_engine.facade import register_structural_native_binding
+        binding = register_structural_native_binding(tree=owned, origin=origin, inventory=inventory, template_key=key)
     bindings = _validate_arg_names(arg_names, demands)
     piece = BasicComposable(tree=owned, origin=origin, markers=markers,
         classification=classification, demand_ports=demands, supply_ports=supplies,

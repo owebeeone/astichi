@@ -40,7 +40,7 @@ impl SourceMap {
         }
     }
 
-    fn for_module(source: &str, module: &ast::ModModule) -> Self {
+    pub(crate) fn for_module(source: &str, module: &ast::ModModule) -> Self {
         let mut source_map = Self::new(source);
         let marker_names = collect_direct_import_export_names(module);
         source_map.import_names = marker_names.import_names;
@@ -162,9 +162,12 @@ pub(crate) fn extract_template_records(
     module: &ast::ModModule,
     line_number: u32,
 ) -> PyResult<Vec<ExtractedRecord>> {
-    let mut records = extract_records(source, module)?;
+    extract_template_records_with_map(module, &SourceMap::for_module(source, module), line_number)
+}
+
+pub(crate) fn extract_template_records_with_map(module: &ast::ModModule, source_map: &SourceMap, line_number: u32) -> PyResult<Vec<ExtractedRecord>> {
+    let mut records = extract_records_with_map(module, source_map)?;
     if should_include_block_production(module) {
-        let source_map = SourceMap::new(source);
         records.push(block_production_record(block_production_line_number(
             module,
             &source_map,
@@ -174,8 +177,7 @@ pub(crate) fn extract_template_records(
     Ok(records)
 }
 
-fn extract_records(source: &str, module: &ast::ModModule) -> PyResult<Vec<ExtractedRecord>> {
-    let source_map = SourceMap::for_module(source, module);
+fn extract_records_with_map(module: &ast::ModModule, source_map: &SourceMap) -> PyResult<Vec<ExtractedRecord>> {
     let mut records = Vec::new();
     let entries = root_body_entries(module);
     for entry in &entries {
