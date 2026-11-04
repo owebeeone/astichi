@@ -371,6 +371,7 @@ class AssemblyScope:
         init=False,
     )
     _native_state_handle: object | None = field(default=None, init=False)
+    _native_piece_keep_names: set[str] = field(default_factory=set, init=False)
     _native_occurrence_by_build_prefix: dict[tuple[str, ...], object] = field(
         default_factory=dict,
         init=False,
@@ -698,6 +699,7 @@ class AssemblyScope:
                     native_occurrence
                 )
                 self._owner_by_build_prefix[source_build_prefix] = resource.instance_name
+                self._native_piece_keep_names.update(_composable_keep_names(resource.composable))
                 continue
             if kind == "external":
                 resource = request.resource
@@ -831,6 +833,7 @@ class AssemblyScope:
         resource = candidate.resource
         source_build_prefix = _string_tuple_field(event, "source_build_path")
         self._owner_by_build_prefix[source_build_prefix] = resource.instance_name
+        self._native_piece_keep_names.update(_composable_keep_names(resource.composable))
         self._deferred_composable_adapter_edges.append(candidate)
         target_record_id = self._lower_record_by_inventory_id.get(
             candidate.target_record.record_id
@@ -1072,6 +1075,7 @@ class AssemblyScope:
                 operation_key=operation_key,
                 order=resource.order,
             )
+            self._native_piece_keep_names.update(_composable_keep_names(resource.composable))
 
     def _flush_deferred_composable_adapter_edges(self) -> None:
         if not self._deferred_composable_adapter_edges:
@@ -1728,19 +1732,24 @@ class AssemblyScope:
                 external_literals,
                 root_occurrence_id.index,
             )
+            # Compile-time keep names of inserted pieces: the native block
+            # splice must not rename them (it declines instead).
+            materialize_kwargs = {
+                "piece_keep_names": sorted(self._native_piece_keep_names),
+            }
             if counters is None:
                 tree = self._native_module.assembly_state_materialize_to_python_ast(
-                    *materialize_args
+                    *materialize_args, **materialize_kwargs
                 )
             elif handoff_transfer:
                 with counters.measure("copy_python_ast"):
                     tree = self._native_module.assembly_state_materialize_to_python_ast(
-                        *materialize_args
+                        *materialize_args, **materialize_kwargs
                     )
             else:
                 with counters.measure("native_materialize_operation_stream"):
                     tree = self._native_module.assembly_state_materialize_to_python_ast(
-                        *materialize_args
+                        *materialize_args, **materialize_kwargs
                     )
         except (TypeError, ValueError, RuntimeError):
             if counters is not None:
@@ -3164,6 +3173,13 @@ def _body_contains_return(body: Iterable[ast.stmt]) -> bool:
         for statement in body
         for node in ast.walk(statement)
     )
+
+
+def _composable_keep_names(composable: Composable) -> frozenset[str]:
+    keep_names = getattr(composable, "keep_names", None)
+    if not keep_names:
+        return frozenset()
+    return frozenset(keep_names)
 
 
 def _lower_boundary_available_names(

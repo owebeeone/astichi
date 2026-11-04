@@ -12,6 +12,7 @@ from astichi.assembler import (
     require_one,
 )
 from astichi.assembler.scope import BindingCandidate, find_candidates_in_inventory
+from astichi.lower_engine.native import select_effective_lower_engine
 from astichi.model import empty_inventory
 from astichi.perf_counters import collect_perf_counters
 
@@ -872,3 +873,135 @@ def test_scope_inventory_updates_without_build_merge(monkeypatch) -> None:
 
     assert scope.inventory.resource_record_ids("value") == ()
     assert calls == 0
+
+
+# Block-splice hygiene through AssemblyScope.build(): an inserted piece's locals
+# that collide with names already bound in the target scope, or with an earlier
+# piece's locals there, must be renamed on every engine. The Python engine's
+# output is the reference; the native engine used to splice without renaming.
+
+_HygienePiece = tuple[str, str, tuple[str, ...], str]
+
+
+def _scope_emit(root: str, pieces: tuple[_HygienePiece, ...]) -> str:
+    scope = AssemblyScope(astichi.build())
+    scope.add("Root", astichi.compile(root))
+    for order, (name, source, build_match, hole) in enumerate(pieces):
+        scope.apply_batch(
+            (
+                BindingRequest(
+                    as_composable(astichi.compile(source), build_name=name, order=order),
+                    name=hole,
+                    build_match=build_match,
+                ),
+            )
+        )
+    return scope.build().materialize().emit(provenance=False)
+
+
+def _python_engine_scope_emit(
+    monkeypatch: pytest.MonkeyPatch,
+    root: str,
+    pieces: tuple[_HygienePiece, ...],
+) -> str:
+    with monkeypatch.context() as patched:
+        patched.setenv("ASTICHI_LOWER_ENGINE", "python")
+        return _scope_emit(root, pieces)
+
+
+_HYGIENE_CASES: dict[str, tuple[str, tuple[_HygienePiece, ...], dict[str, object]]] = {
+    "target_collision": (
+        "value = 1\nastichi_hole(body)\nresult_outer = value\n",
+        (("Inner", "value = 2\nresult_inner = value\n", ("Root",), "body"),),
+        {"result_outer": 1, "result_inner": 2},
+    ),
+    "sibling_collision": (
+        "astichi_hole(body)\n",
+        (
+            ("First", "result = 1\nfirst = result\n", ("Root",), "body"),
+            ("Second", "result = 2\nsecond = result\n", ("Root",), "body"),
+        ),
+        {"first": 1, "second": 2},
+    ),
+    "sibling_collision_across_holes": (
+        "astichi_hole(left)\nastichi_hole(right)\n",
+        (
+            ("First", "result = 1\nfirst = result\n", ("Root",), "left"),
+            ("Second", "result = 2\nsecond = result\n", ("Root",), "right"),
+        ),
+        {"first": 1, "second": 2},
+    ),
+    "function_parameter_collision": (
+        "def compare(left):\n    astichi_hole(body)\n    return left\ncompared = compare(1)\n",
+        (("Inner", "left = 2\n", ("Root",), "body"),),
+        {"compared": 1},
+    ),
+    "nested_piece_collision": (
+        "astichi_hole(body)\n",
+        (
+            ("Outer", "value = 1\nastichi_hole(inner)\nouter_result = value\n", ("Root",), "body"),
+            ("Leaf", "value = 2\nleaf_result = value\n", ("Root", "Outer"), "inner"),
+        ),
+        {"outer_result": 1, "leaf_result": 2},
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_HYGIENE_CASES))
+def test_scope_build_block_hygiene_matches_python_engine(
+    case: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root, pieces, expected = _HYGIENE_CASES[case]
+
+    source = _scope_emit(root, pieces)
+    namespace: dict[str, object] = {}
+    exec(source, namespace)
+
+    assert source == _python_engine_scope_emit(monkeypatch, root, pieces)
+    assert "__astichi_scoped_" in source
+    assert {name: namespace.get(name) for name in expected} == expected
+
+
+def test_scope_build_hygiene_renames_stay_on_native_path() -> None:
+    root, pieces, _expected = _HYGIENE_CASES["sibling_collision"]
+
+    with collect_perf_counters() as counters:
+        _scope_emit(root, pieces)
+
+    assert counters.snapshot().get("native_materialize_operation_stream_fallback", 0) == 0
+
+
+def test_scope_build_kept_piece_name_collision(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A piece that keeps a colliding name forces the *target* binding to be
+    # renamed. The native block splice cannot rename the target, so for kept
+    # names it still shares the spelling (its earlier behavior).
+    def build() -> str:
+        scope = AssemblyScope(astichi.build())
+        scope.add("Root", astichi.compile("value = 1\nastichi_hole(body)\nresult = value\n"))
+        piece = astichi.compile("value = 2\n", keep_names=["value"])
+        scope.apply_batch(
+            (
+                BindingRequest(
+                    as_composable(piece, build_name="Inner"),
+                    name="body",
+                    build_match=("Root",),
+                ),
+            )
+        )
+        return scope.build().materialize().emit(provenance=False)
+
+    expected = "value__astichi_scoped_1 = 1\nvalue = 2\nresult = value__astichi_scoped_1\n"
+    with monkeypatch.context() as patched:
+        patched.setenv("ASTICHI_LOWER_ENGINE", "python")
+        assert build() == expected
+    if select_effective_lower_engine().selected_engine == "python":
+        return
+    source = build()
+    if source != expected:
+        pytest.xfail(
+            "native block splice cannot rename the target for a kept piece name"
+        )
+    assert source == expected

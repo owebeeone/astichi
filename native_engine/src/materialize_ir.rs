@@ -3,6 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyDict, PyModule};
+use rustpython_ast::text_size::TextRange;
+use rustpython_ast::Fold;
 use rustpython_parser::ast;
 
 use crate::handles::EngineHandle;
@@ -483,7 +485,7 @@ fn materialization_workspace_apply_identifier_overlay(
 }
 
 #[pyfunction(name = "assembly_state_materialize_to_python_ast")]
-#[pyo3(signature = (engine, state, external_literals, root_occurrence_index = None, location_policy = "fix_missing"))]
+#[pyo3(signature = (engine, state, external_literals, root_occurrence_index = None, location_policy = "fix_missing", piece_keep_names = None))]
 fn assembly_state_materialize_to_python_ast(
     py: Python<'_>,
     engine: PyRef<'_, EngineHandle>,
@@ -491,7 +493,10 @@ fn assembly_state_materialize_to_python_ast(
     external_literals: &Bound<'_, PyDict>,
     root_occurrence_index: Option<usize>,
     location_policy: &str,
+    piece_keep_names: Option<Vec<String>>,
 ) -> PyResult<Py<PyAny>> {
+    let piece_keep_names: BTreeSet<String> =
+        piece_keep_names.unwrap_or_default().into_iter().collect();
     engine.ensure_open()?;
     ensure_owner(engine.owner_id(), state.owner_id())?;
     let state_ref = engine.state(state.state_index())?;
@@ -510,6 +515,7 @@ fn assembly_state_materialize_to_python_ast(
         state_ref,
         root,
         &external_literals,
+        &piece_keep_names,
         &mut cache,
         &mut visiting,
     )?;
@@ -695,6 +701,7 @@ fn materialize_occurrence_module(
     state: &crate::occurrence_store::NativeAssemblyState,
     occurrence_index: usize,
     external_literals: &BTreeMap<usize, String>,
+    piece_keep_names: &BTreeSet<String>,
     cache: &mut BTreeMap<usize, ast::ModModule>,
     visiting: &mut BTreeSet<usize>,
 ) -> PyResult<ast::ModModule> {
@@ -734,6 +741,7 @@ fn materialize_occurrence_module(
             state,
             edge.source_occurrence_index(),
             external_literals,
+            piece_keep_names,
             cache,
             visiting,
         )?;
@@ -742,7 +750,13 @@ fn materialize_occurrence_module(
             source_module: source,
         });
     }
-    apply_materialized_edges(engine, state, &mut module, &materialized_edges)?;
+    apply_materialized_edges(
+        engine,
+        state,
+        &mut module,
+        &materialized_edges,
+        piece_keep_names,
+    )?;
 
     for (overlay_index, overlay) in state.overlays().iter().enumerate() {
         if overlay.target_record().occurrence_index() != occurrence_index {
@@ -768,6 +782,7 @@ fn apply_materialized_edges(
     state: &crate::occurrence_store::NativeAssemblyState,
     module: &mut ast::ModModule,
     edges: &[MaterializedEdgeInput],
+    piece_keep_names: &BTreeSet<String>,
 ) -> PyResult<()> {
     let mut grouped: BTreeMap<(RecordKey, String), Vec<&MaterializedEdgeInput>> = BTreeMap::new();
     for edge_input in edges {
@@ -792,6 +807,7 @@ fn apply_materialized_edges(
             target_record,
             &operation_key,
             &group,
+            piece_keep_names,
         )?;
     }
     Ok(())
@@ -855,6 +871,7 @@ fn apply_materialized_edge_group(
     target_record: RecordKey,
     operation_key: &str,
     edges: &[&MaterializedEdgeInput],
+    piece_keep_names: &BTreeSet<String>,
 ) -> PyResult<()> {
     let target_template = template_for_record(engine, state, target_record)?;
     let target_path = target_template
@@ -873,10 +890,8 @@ fn apply_materialized_edge_group(
         }
         "astichi.operation.splice_body_at_marker" => {
             let target_statement_path = statement_path_for_locator(&target_path)?;
-            let mut statements = Vec::new();
-            for edge in edges {
-                statements.extend(edge.source_module.body.clone());
-            }
+            let boundary_names = boundary_binding_names(module, &target_statement_path)?;
+            let statements = hygienic_block_payload(edges, boundary_names, piece_keep_names)?;
             replace_statements_at_path(module, &target_statement_path, statements)
         }
         "astichi.operation.splice_parameters" => {
@@ -940,6 +955,294 @@ fn apply_materialized_edge_group(
         other => Err(crate::errors::schema_error(&format!(
             "native recursive materializer cannot apply `{other}`"
         ))),
+    }
+}
+
+// Block-splice hygiene. This mirrors the Python lower path
+// (`_apply_lower_block_operations` in astichi/assembler/scope.py): each piece's
+// locals that collide with names bound in the target scope, or with names an
+// earlier piece put there, are renamed to `name__astichi_scoped_N`.
+
+fn hygienic_block_payload(
+    edges: &[&MaterializedEdgeInput],
+    boundary_names: BTreeSet<String>,
+    piece_keep_names: &BTreeSet<String>,
+) -> PyResult<Vec<ast::Stmt>> {
+    let mut emitted = boundary_names;
+    let mut counter = 1usize;
+    let mut statements = Vec::new();
+    for edge in edges {
+        let source_bindings = scope_binding_names(&edge.source_module.body, None);
+        // Names the piece keeps (compile-time `keep_names`) are left alone.
+        // Python renames the *target's* binding instead, which this splice
+        // cannot do; leaving both spellings shared is the pre-existing native
+        // behavior for that case (see the xfail in test_assembler_scope.py).
+        let collisions = emitted
+            .intersection(&source_bindings)
+            .filter(|name| !piece_keep_names.contains(*name))
+            .cloned()
+            .collect::<Vec<_>>();
+        let mut renames: BTreeMap<String, String> = BTreeMap::new();
+        for name in &collisions {
+            let mut unavailable = emitted.clone();
+            unavailable.extend(source_bindings.iter().cloned());
+            unavailable.extend(renames.values().cloned());
+            let (fresh, next) = fresh_counted_scoped_name(name, &unavailable, counter);
+            counter = next;
+            renames.insert(name.clone(), fresh);
+        }
+        let mut body = edge.source_module.body.clone();
+        if !renames.is_empty() {
+            let mut renamer = HygieneRenamer { renames: &renames };
+            body = body
+                .into_iter()
+                .map(|stmt| match renamer.fold_stmt(stmt) {
+                    Ok(stmt) => stmt,
+                    Err(never) => match never {},
+                })
+                .collect();
+        }
+        for name in source_bindings {
+            if !renames.contains_key(&name) {
+                emitted.insert(name);
+            }
+        }
+        emitted.extend(renames.into_values());
+        statements.extend(body);
+    }
+    Ok(statements)
+}
+
+/// Mirrors `_fresh_lower_scoped_name`: the counter advances on every candidate.
+fn fresh_counted_scoped_name(
+    name: &str,
+    unavailable: &BTreeSet<String>,
+    mut counter: usize,
+) -> (String, usize) {
+    loop {
+        let candidate = format!("{name}__astichi_scoped_{counter}");
+        counter += 1;
+        if !unavailable.contains(&candidate) {
+            return (candidate, counter);
+        }
+    }
+}
+
+/// Names bound in the scope (module, def or class) that encloses a statement
+/// path, read from the current module. Mirrors `_lower_boundary_available_names`.
+fn boundary_binding_names(
+    module: &mut ast::ModModule,
+    statement_path: &str,
+) -> PyResult<BTreeSet<String>> {
+    let mut names = scope_binding_names(&module.body, None);
+    let segments = parse_ast_path(statement_path)?;
+    let Some((first, rest)) = segments.split_first() else {
+        return Ok(names);
+    };
+    let Some(mut stmt) = first.index.and_then(|index| module.body.get_mut(index)) else {
+        return Ok(names);
+    };
+    let mut rest = rest;
+    loop {
+        match &*stmt {
+            ast::Stmt::FunctionDef(node) => {
+                names = scope_binding_names(&node.body, Some(&node.args));
+            }
+            ast::Stmt::AsyncFunctionDef(node) => {
+                names = scope_binding_names(&node.body, Some(&node.args));
+            }
+            ast::Stmt::ClassDef(node) => {
+                names = scope_binding_names(&node.body, None);
+            }
+            _ => {}
+        }
+        if rest.is_empty() {
+            return Ok(names);
+        }
+        let Some((body, path)) = nested_statement_suite_mut(stmt, rest)? else {
+            return Ok(names);
+        };
+        let Some(next) = path.first().and_then(|segment| segment.index).and_then(|index| body.get_mut(index)) else {
+            return Ok(names);
+        };
+        stmt = next;
+        rest = &path[1..];
+    }
+}
+
+/// Mirrors `_lower_scope_binding_names`: stored/deleted names anywhere in the
+/// scope's statements (not inside nested def/class bodies), def/class names,
+/// import names, and the parameters when the scope is a function.
+fn scope_binding_names(body: &[ast::Stmt], args: Option<&ast::Arguments>) -> BTreeSet<String> {
+    let mut collector = ScopeBindingCollector {
+        names: BTreeSet::new(),
+    };
+    if let Some(args) = args {
+        for arg in args
+            .posonlyargs
+            .iter()
+            .chain(args.args.iter())
+            .chain(args.kwonlyargs.iter())
+        {
+            collector.names.insert(arg.def.arg.to_string());
+        }
+        if let Some(vararg) = args.vararg.as_ref() {
+            collector.names.insert(vararg.arg.to_string());
+        }
+        if let Some(kwarg) = args.kwarg.as_ref() {
+            collector.names.insert(kwarg.arg.to_string());
+        }
+    }
+    for stmt in body {
+        if let Err(never) = collector.fold_stmt(stmt.clone()) {
+            match never {}
+        }
+    }
+    collector.names
+}
+
+struct ScopeBindingCollector {
+    names: BTreeSet<String>,
+}
+
+impl Fold<TextRange> for ScopeBindingCollector {
+    type TargetU = TextRange;
+    type Error = std::convert::Infallible;
+    type UserContext = ();
+
+    fn will_map_user(&mut self, _user: &TextRange) -> Self::UserContext {}
+
+    fn map_user(&mut self, user: TextRange, _context: ()) -> Result<TextRange, Self::Error> {
+        Ok(user)
+    }
+
+    fn fold_expr_name(&mut self, node: ast::ExprName) -> Result<ast::ExprName, Self::Error> {
+        if matches!(node.ctx, ast::ExprContext::Store | ast::ExprContext::Del) {
+            self.names.insert(node.id.to_string());
+        }
+        Ok(node)
+    }
+
+    fn fold_stmt_function_def(
+        &mut self,
+        node: ast::StmtFunctionDef,
+    ) -> Result<ast::StmtFunctionDef, Self::Error> {
+        self.names.insert(node.name.to_string());
+        Ok(node)
+    }
+
+    fn fold_stmt_async_function_def(
+        &mut self,
+        node: ast::StmtAsyncFunctionDef,
+    ) -> Result<ast::StmtAsyncFunctionDef, Self::Error> {
+        self.names.insert(node.name.to_string());
+        Ok(node)
+    }
+
+    fn fold_stmt_class_def(
+        &mut self,
+        node: ast::StmtClassDef,
+    ) -> Result<ast::StmtClassDef, Self::Error> {
+        self.names.insert(node.name.to_string());
+        Ok(node)
+    }
+
+    fn fold_stmt_import(&mut self, node: ast::StmtImport) -> Result<ast::StmtImport, Self::Error> {
+        for alias in &node.names {
+            let bound = match alias.asname.as_ref() {
+                Some(asname) => asname.to_string(),
+                None => alias.name.split('.').next().unwrap_or(alias.name.as_str()).to_string(),
+            };
+            self.names.insert(bound);
+        }
+        Ok(node)
+    }
+
+    fn fold_stmt_import_from(
+        &mut self,
+        node: ast::StmtImportFrom,
+    ) -> Result<ast::StmtImportFrom, Self::Error> {
+        for alias in &node.names {
+            let bound = match alias.asname.as_ref() {
+                Some(asname) => asname.to_string(),
+                None => alias.name.to_string(),
+            };
+            self.names.insert(bound);
+        }
+        Ok(node)
+    }
+}
+
+/// Mirrors `_rename_lower_names`: renames `Name` ids, parameters and
+/// def/class names everywhere in a piece (parameter annotations untouched).
+struct HygieneRenamer<'a> {
+    renames: &'a BTreeMap<String, String>,
+}
+
+impl HygieneRenamer<'_> {
+    fn renamed(&self, name: &ast::Identifier) -> Option<ast::Identifier> {
+        self.renames
+            .get(name.as_str())
+            .map(|replacement| replacement.as_str().into())
+    }
+}
+
+impl Fold<TextRange> for HygieneRenamer<'_> {
+    type TargetU = TextRange;
+    type Error = std::convert::Infallible;
+    type UserContext = ();
+
+    fn will_map_user(&mut self, _user: &TextRange) -> Self::UserContext {}
+
+    fn map_user(&mut self, user: TextRange, _context: ()) -> Result<TextRange, Self::Error> {
+        Ok(user)
+    }
+
+    fn fold_expr_name(&mut self, mut node: ast::ExprName) -> Result<ast::ExprName, Self::Error> {
+        if let Some(replacement) = self.renamed(&node.id) {
+            node.id = replacement;
+        }
+        Ok(node)
+    }
+
+    fn fold_arg(&mut self, mut node: ast::Arg) -> Result<ast::Arg, Self::Error> {
+        if let Some(replacement) = self.renamed(&node.arg) {
+            node.arg = replacement;
+        }
+        Ok(node)
+    }
+
+    fn fold_stmt_function_def(
+        &mut self,
+        node: ast::StmtFunctionDef,
+    ) -> Result<ast::StmtFunctionDef, Self::Error> {
+        let mut node = rustpython_ast::fold::fold_stmt_function_def(self, node)?;
+        if let Some(replacement) = self.renamed(&node.name) {
+            node.name = replacement;
+        }
+        Ok(node)
+    }
+
+    fn fold_stmt_async_function_def(
+        &mut self,
+        node: ast::StmtAsyncFunctionDef,
+    ) -> Result<ast::StmtAsyncFunctionDef, Self::Error> {
+        let mut node = rustpython_ast::fold::fold_stmt_async_function_def(self, node)?;
+        if let Some(replacement) = self.renamed(&node.name) {
+            node.name = replacement;
+        }
+        Ok(node)
+    }
+
+    fn fold_stmt_class_def(
+        &mut self,
+        node: ast::StmtClassDef,
+    ) -> Result<ast::StmtClassDef, Self::Error> {
+        let mut node = rustpython_ast::fold::fold_stmt_class_def(self, node)?;
+        if let Some(replacement) = self.renamed(&node.name) {
+            node.name = replacement;
+        }
+        Ok(node)
     }
 }
 

@@ -47,7 +47,19 @@ work.
   fail on 3.15, and pre-3.15 pickles lack `is_lazy`), 3.15+ runtimes verify
   round-trips against their own pre-materialized goldens in
   `tests/data/goldens/provenance/<major.minor>/`. Their source body must match
-  the canonical golden; the 3.12–3.14 goldens are unchanged. Unreleased.
+  the canonical golden; the 3.12–3.14 goldens are unchanged. Released in 1.1.4.
+- Native block-splice hygiene: `AssemblyScope.build()` materializes through the
+  native engine (`assembly_state_materialize_to_python_ast`) without the
+  builder. Through 1.1.4 that path spliced block payloads verbatim, so an
+  inserted piece's locals could overwrite names bound in the target scope or by
+  sibling pieces (the default `auto` engine, and so every YIDL-generated
+  runtime, was affected). `splice_body_at_marker` in `materialize_ir.rs` now
+  mirrors the Python lower path (`_apply_lower_block_operations`): colliding
+  piece locals become `name__astichi_scoped_N`, with the same binding rules,
+  order and counter. Known gap: when a piece's compile-time `keep_names`
+  collides, Python renames the target binding instead; native cannot, so it
+  still shares that spelling (`xfail` in `tests/test_assembler_scope.py`).
+  Unreleased.
 - Release preparation is configured through `gearu.toml`; `RELEASE.md` owns the
   release procedure and checks. Local candidate/exact-commit gates run the full
   declared Python test matrix, strict docs build, and isolated native wheel
