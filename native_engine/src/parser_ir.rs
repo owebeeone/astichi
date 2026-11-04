@@ -308,16 +308,29 @@ struct Emitter<'py> {
     source_map: SourceMap,
     set_locations: bool,
     stats: EmitStats,
+    // Python 3.15 added `is_lazy` to Import/ImportFrom (PEP 810); `ast.parse`
+    // sets it to 0 for ordinary imports, so we must too on runtimes that have it.
+    import_has_is_lazy: bool,
+    import_from_has_is_lazy: bool,
+}
+
+fn ast_class_has_field(ast_mod: &Bound<'_, PyModule>, class: &str, field: &str) -> PyResult<bool> {
+    ast_mod.getattr(class)?.getattr("_fields")?.contains(field)
 }
 
 impl<'py> Emitter<'py> {
     fn new(py: Python<'py>, source: &str, set_locations: bool) -> PyResult<Self> {
+        let ast_mod = py.import("ast")?;
+        let import_has_is_lazy = ast_class_has_field(&ast_mod, "Import", "is_lazy")?;
+        let import_from_has_is_lazy = ast_class_has_field(&ast_mod, "ImportFrom", "is_lazy")?;
         Ok(Self {
             py,
-            ast_mod: py.import("ast")?,
+            ast_mod,
             source_map: SourceMap::new(source),
             set_locations,
             stats: EmitStats::default(),
+            import_has_is_lazy,
+            import_from_has_is_lazy,
         })
     }
 
@@ -539,6 +552,9 @@ impl<'py> Emitter<'py> {
             ast::Stmt::Import(node) => {
                 let names = self.alias_list(&node.names)?;
                 let obj = self.call_ast("Import", (names,))?;
+                if self.import_has_is_lazy {
+                    obj.setattr("is_lazy", 0)?;
+                }
                 self.set_location(&obj, node.range)?;
                 Ok(obj.unbind())
             }
@@ -547,6 +563,9 @@ impl<'py> Emitter<'py> {
                 let names = self.alias_list(&node.names)?;
                 let level = node.level.map(|value| value.to_u32()).unwrap_or(0);
                 let obj = self.call_ast("ImportFrom", (module, names, level))?;
+                if self.import_from_has_is_lazy {
+                    obj.setattr("is_lazy", 0)?;
+                }
                 self.set_location(&obj, node.range)?;
                 Ok(obj.unbind())
             }

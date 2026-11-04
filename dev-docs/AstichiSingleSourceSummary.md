@@ -37,6 +37,17 @@ work.
   PyO3 feature in `native_engine/Cargo.toml`. One wheel therefore covers
   Windows CPython 3.12+ including 3.15, which had no binary wheel through
   1.1.3. See `WindowsAbi3Wheels.md` for evidence. Unreleased.
+- Python 3.15 AST support: 3.15 added `is_lazy` to `ast.Import` and
+  `ast.ImportFrom` (PEP 810). The native parser (`parser_ir.rs`) and managed
+  `astichi_pyimport` statements (`asttools/imports.py` helpers) now set it to
+  `0` when the runtime has the field, matching `ast.parse`. Without it,
+  provenance round-trips failed on 3.15. Lazy-import syntax itself
+  (`lazy import x`) is still unsupported by the native parser. Because provenance
+  pickles load only on the Python minor version that wrote them (3.12 pickles
+  fail on 3.15, and pre-3.15 pickles lack `is_lazy`), 3.15+ runtimes verify
+  round-trips against their own pre-materialized goldens in
+  `tests/data/goldens/provenance/<major.minor>/`. Their source body must match
+  the canonical golden; the 3.12–3.14 goldens are unchanged. Unreleased.
 - Release preparation is configured through `gearu.toml`; `RELEASE.md` owns the
   release procedure and checks. Local candidate/exact-commit gates run the full
   declared Python test matrix, strict docs build, and isolated native wheel

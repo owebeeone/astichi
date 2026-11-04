@@ -172,6 +172,28 @@ def test_native_engine_parser_ir_copies_type_params_when_available() -> None:
     assert native_module.node_counts()["TypeVar"] == 3
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import os\nimport os.path as osp\n",
+        "from os import path\nfrom . import sibling\nfrom ..pkg import name as alias\n",
+    ],
+    ids=["import", "import_from"],
+)
+def test_native_engine_parse_module_import_matches_python_ast_when_available(
+    source: str,
+) -> None:
+    # Python 3.15 added `is_lazy` to Import/ImportFrom; native nodes must carry
+    # it like `ast.parse` does or emitted provenance stops round-tripping.
+    module = load_native_extension(required=False)
+    if module is None:
+        pytest.skip("native engine extension is not built")
+
+    native_tree = module.parse_module(source, "native-imports.py", "native")
+
+    assert ast.dump(native_tree) == ast.dump(ast.parse(source))
+
+
 @pytest.mark.parametrize("source_path", _GOLD_SOURCES, ids=lambda path: path.name)
 def test_native_engine_parser_ir_compiles_gold_sources_when_available(
     source_path: Path,

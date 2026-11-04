@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 import astichi
+from astichi.emit import verify_round_trip
 from astichi.lowering import MARKERS_BY_NAME
 
 
@@ -32,6 +33,23 @@ value = a()
     assert compiled.materialize().emit(provenance=False) == (
         "from foo import a, b\nvalue = a()\n"
     )
+
+
+def test_materialized_pyimports_round_trip_through_provenance() -> None:
+    # Managed imports are synthesized, so they must match `ast.parse` output
+    # field for field (including Python 3.15's `is_lazy`).
+    compiled = astichi.compile(
+        """
+astichi_pyimport(module=foo, names=(a,))
+astichi_pyimport(module=bar)
+value = (a, bar)
+"""
+    )
+
+    emitted = compiled.materialize().emit(provenance=True)
+
+    assert emitted.startswith("import bar\nfrom foo import a\n")
+    verify_round_trip(emitted)
 
 
 @pytest.mark.parametrize(

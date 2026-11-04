@@ -5,6 +5,32 @@ from __future__ import annotations
 import ast
 
 
+_IMPORT_HAS_IS_LAZY = "is_lazy" in ast.Import._fields
+_IMPORT_FROM_HAS_IS_LAZY = "is_lazy" in ast.ImportFrom._fields
+
+
+def new_import(names: list[ast.alias]) -> ast.Import:
+    """Build an eager ``import`` statement shaped like ``ast.parse`` output.
+
+    Python 3.15 added ``is_lazy`` (PEP 810), which ``ast.parse`` sets to ``0``
+    for ordinary imports; leaving it unset breaks provenance round-trips.
+    """
+    if _IMPORT_HAS_IS_LAZY:
+        return ast.Import(names=names, is_lazy=0)
+    return ast.Import(names=names)
+
+
+def new_import_from(
+    module: str | None,
+    names: list[ast.alias],
+    level: int,
+) -> ast.ImportFrom:
+    """Build an eager ``from ... import`` statement shaped like ``ast.parse`` output."""
+    if _IMPORT_FROM_HAS_IS_LAZY:
+        return ast.ImportFrom(module=module, names=names, level=level, is_lazy=0)
+    return ast.ImportFrom(module=module, names=names, level=level)
+
+
 def import_alias_binding_name(
     alias: ast.alias,
     *,

@@ -12,8 +12,10 @@ from tests.versioned_test_harness import (
     actual_results_dir,
     data_golden_dir,
     data_gold_src_dir,
+    data_provenance_golden_dir,
     discover_golden_cases,
     run_golden_case,
+    uses_versioned_provenance,
 )
 
 
@@ -21,10 +23,18 @@ _PROJECT_ROOT = Path(__file__).resolve().parents[1]
 _GOLD_SRC_DIR = data_gold_src_dir(_PROJECT_ROOT)
 _PRE_GOLDENS_DIR = data_golden_dir(_PROJECT_ROOT, phase="pre_materialized")
 _MATERIALIZED_GOLDENS_DIR = data_golden_dir(_PROJECT_ROOT, phase="materialized")
+_RUNTIME_VERSION = (sys.version_info.major, sys.version_info.minor)
 _ACTUAL_GOLDENS_ROOT = actual_results_dir(
     _PROJECT_ROOT,
-    runtime_version=(sys.version_info.major, sys.version_info.minor),
+    runtime_version=_RUNTIME_VERSION,
 ) / "goldens"
+# Provenance pickles only load on the Python minor version that wrote them, so
+# newer runtimes verify round-trips against their own pre-materialized goldens.
+_PROVENANCE_GOLDENS_DIR = (
+    data_provenance_golden_dir(_PROJECT_ROOT, runtime_version=_RUNTIME_VERSION)
+    if uses_versioned_provenance(_RUNTIME_VERSION)
+    else None
+)
 
 _CASES = discover_golden_cases(_PROJECT_ROOT)
 
@@ -37,6 +47,14 @@ def test_golden_fixture_sets_match() -> None:
     assert source_names
     assert pre_names == source_names
     assert materialized_names == source_names
+    if _PROVENANCE_GOLDENS_DIR is not None:
+        provenance_names = {path.name for path in _PROVENANCE_GOLDENS_DIR.glob("*.py")}
+        assert provenance_names == source_names, (
+            f"Python {_RUNTIME_VERSION[0]}.{_RUNTIME_VERSION[1]} needs its own provenance "
+            f"goldens in {_PROVENANCE_GOLDENS_DIR}; regenerate them with "
+            "`tests/versioned_test_harness.py regen-goldens --python "
+            f"{_RUNTIME_VERSION[0]}.{_RUNTIME_VERSION[1]}`"
+        )
 
 
 @pytest.mark.parametrize("case_name", _CASES)
@@ -63,7 +81,20 @@ def test_fixture_outputs_match_goldens(case_name: str) -> None:
 
     pre_source = actual_pre.read_text(encoding="utf-8")
     materialized_source = actual_materialized.read_text(encoding="utf-8")
-    expected_pre_source = (_PRE_GOLDENS_DIR / case_name).read_text(encoding="utf-8")
+    canonical_pre_source = (_PRE_GOLDENS_DIR / case_name).read_text(encoding="utf-8")
+    if _PROVENANCE_GOLDENS_DIR is None:
+        expected_pre_source = canonical_pre_source
+    else:
+        versioned_pre = _PROVENANCE_GOLDENS_DIR / case_name
+        assert versioned_pre.exists(), (
+            f"missing Python {_RUNTIME_VERSION[0]}.{_RUNTIME_VERSION[1]} provenance golden: "
+            f"{versioned_pre}"
+        )
+        expected_pre_source = versioned_pre.read_text(encoding="utf-8")
+        # Only the payload may differ from the canonical golden.
+        assert _normalize_provenance_payload(
+            expected_pre_source
+        ) == _normalize_provenance_payload(canonical_pre_source)
     expected_materialized_source = (
         _MATERIALIZED_GOLDENS_DIR / case_name
     ).read_text(encoding="utf-8")

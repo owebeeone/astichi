@@ -1,0 +1,8 @@
+astichi_hole(__astichi_root__Root__)
+
+@astichi_insert(__astichi_root__Root__, ref=Root)
+def __astichi_root__Root__():
+
+    def f1():
+        return astichi_insert(f1_body, (a, b, c), pyimport=(astichi_pyimport(module=mod1, names=(a, b, c)),)) + astichi_insert(f2_body, (a, b), pyimport=(astichi_pyimport(module=mod2, names=(a, b)),)) + astichi_insert(f3_body, (a, d), pyimport=(astichi_pyimport(module=mod2, names=(a, d)),))
+# astichi-provenance: eNrdV91rE0EQT/PV2tRqKYriB37UEK1WqohCQVGrL9FTik9CPS65vcy1l9vz7mIMKIjgx8OCD67PPvrsnyGCf5Ozl70md91LWy1UDCRhZ2d+Mzszv7udN6Uvswdy0YcVjCDkrPyQmh2H8M9c097zFf6a11ixQc0eX+U1yLHivZeeL3bfyc3SC8PpEC627hqOExlqH2JLq+M2oz3NaCdB87bJ2RT6tJtg60DRJys0w5eR9gNqmKh9XqiyGT3WCvymbtlCc75FHVOsL3s9u+1RP9QJBkaCwKau3u44IWqHRosseD0eNFjZsV3iUl7Ps8kmdXRqWQEJeT3HJolr6vFugU2L5bDGYzgFpzsNVjT8VoBJgEMbZ4Cj7LC+EZxPaajrK9Evh2NwIopeWAcNOFPPw9l6DubqBTgXYxpsYp30utQ3I2ClToY0xyr3MbUhnnaZWJiqmtb/hHHmXZFwmIcq6u7D2Dtt4oaBQrPi0YC6Ti8+X3UVu+CF4eOaa2xyvTu0ySrrXd0kloEJjtal9W5fb2JIivGVEWgx5Qmusby1iA7genpnqe8XbmpwC/9u4/euBsurXB5XwOVYeYWEHd8d6j7Yj+LSHdt95KUazyFWyOHpQATP4MDQajZZx+m4irYbED9U1K+AVajIKpySYVUFJxI449aiHrFlewAY/JOOl6Yb6acxBT1mZICOSdC8BE1aNTKsitKqpLRqZliNS6uJvhVRa8Xdui/WWojqNy67PXHagugfNhHTmGNJg0EoXTQcUbaDcdkG5pnEy2NABweFEzHV4NMA7TMrt/vPPgwh4aWI8sUM5CMS+XiCrjMpacJNSVAz2HzQZL3hldrhOQldVdQN3qptatLmvMrmo9pmXtpczKy00JqTWpcSxz+ZlJJUFRbk4297HFFKDbWY5aknOq1w29x4f/TBWcm3WxCO6iYAdUBnpY8bI1h/ZRTr0wA7LftWJFeVXUHxLchaHibrcMPCjjgJX/+CgvBNxb0ru8Y9+L53rNuCQReUDLqgZtD8SAal+00pNUYqV1LSH/Bz2M+vP6DRUuoKo6LR1VE0SgPsNo3YmMn/WyKtlcdyuX+aRmtLmRHuGZOWNl3GFVJjpHJFKS2mJ4FpkzSpb4TUx2EEBzG8W4/70XU3wNv1VNjzCI4lbXGJx3UlWnt4SW9njw7GGsWMru70lacaN6qpuQfnim0NOJsowAo+jiubHvJiatrezJTlKCMDzzED2pof/Qb9bCg1iUyx3XIpTpHRELPwG9FiAXs=

@@ -6,6 +6,7 @@ import ast
 from dataclasses import dataclass
 
 from astichi.ast_provenance import propagate_ast_source_locations
+from astichi.asttools.imports import new_import, new_import_from
 from astichi.lowering import RecognizedMarker
 from astichi.lowering.external_ref import extract_dotted_reference_chain
 from astichi.lowering.markers import COMMENT, PYIMPORT
@@ -129,9 +130,7 @@ def _synthesize_import_statements(
         asname = (
             None if record.final_local_name == first_segment else record.final_local_name
         )
-        statement = ast.Import(
-            names=[ast.alias(name=module_name, asname=asname)]
-        )
+        statement = new_import([ast.alias(name=module_name, asname=asname)])
         _copy_import_location(statement, record)
         statements.append(statement)
 
@@ -152,11 +151,7 @@ def _synthesize_import_statements(
                 else record.final_local_name
             )
             aliases.append(ast.alias(name=record.original_symbol, asname=asname))
-        statement = ast.ImportFrom(
-            module=".".join(module_path),
-            names=aliases,
-            level=0,
-        )
+        statement = new_import_from(".".join(module_path), aliases, 0)
         _copy_import_location(statement, module_records[0])
         statements.append(statement)
     return statements

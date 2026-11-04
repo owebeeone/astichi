@@ -17,6 +17,10 @@ _GOLDEN_PHASES = (
     "structural",
     "lower_template_package_v2",
 )
+# Provenance payloads are pickled ASTs, which only load reliably on the Python
+# minor version that wrote them. From this runtime on, each minor version keeps
+# its own pre-materialized goldens; older runtimes share the canonical set.
+_VERSIONED_PROVENANCE_FLOOR = (3, 15)
 
 
 def runtime_tag(runtime_version: tuple[int, int]) -> str:
@@ -39,6 +43,20 @@ def data_golden_dir(project_root: Path, *, phase: str) -> Path:
     if phase not in _GOLDEN_PHASES:
         raise ValueError(f"Unsupported golden phase: {phase!r}")
     return project_root / "tests" / "data" / "goldens" / phase
+
+
+def uses_versioned_provenance(runtime_version: tuple[int, int]) -> bool:
+    return tuple(runtime_version[:2]) >= _VERSIONED_PROVENANCE_FLOOR
+
+
+def data_provenance_golden_dir(
+    project_root: Path,
+    *,
+    runtime_version: tuple[int, int],
+) -> Path:
+    """Return the pre-materialized goldens written on one Python minor version."""
+    major, minor = runtime_version[:2]
+    return project_root / "tests" / "data" / "goldens" / "provenance" / f"{major}.{minor}"
 
 
 def discover_golden_cases(project_root: Path) -> tuple[str, ...]:
@@ -86,10 +104,35 @@ def load_install_requirements(pyproject_path: Path) -> list[str]:
     return requirements
 
 
-def write_golden_outputs(project_root: Path) -> None:
+def write_golden_outputs(
+    project_root: Path,
+    *,
+    runtime_version: tuple[int, int] | None = None,
+) -> None:
     source_dir = data_gold_src_dir(project_root)
     if not source_dir.exists():
         raise FileNotFoundError(f"Golden source directory does not exist: {source_dir}")
+    if runtime_version is None:
+        runtime_version = (sys.version_info.major, sys.version_info.minor)
+
+    if uses_versioned_provenance(runtime_version):
+        # Only this runtime's provenance goldens; the canonical set is untouched.
+        provenance_dir = data_provenance_golden_dir(
+            project_root,
+            runtime_version=runtime_version,
+        )
+        provenance_dir.mkdir(parents=True, exist_ok=True)
+        for stale in provenance_dir.glob("*.py"):
+            stale.unlink()
+        for case_name in discover_golden_cases(project_root):
+            run_golden_case(
+                source_dir / case_name,
+                provenance_dir / case_name,
+                "-",
+                cwd=project_root,
+                check=True,
+            )
+        return
 
     for phase in _SOURCE_OUTPUT_PHASES:
         phase_dir = data_golden_dir(project_root, phase=phase)
@@ -233,7 +276,12 @@ def _cmd_regen_goldens(args: argparse.Namespace) -> int:
         runtime_specs = resolve_requested_runtime_specs(project_root / "pyproject.toml", requested=None)
         if not runtime_specs:
             raise SystemExit("No runtime versions are configured for regen-goldens.")
-        python_spec = max(runtime_specs, key=_version_tuple_from_python_spec)
+        canonical_specs = [
+            spec
+            for spec in runtime_specs
+            if not uses_versioned_provenance(_version_tuple_from_python_spec(spec))
+        ]
+        python_spec = max(canonical_specs or runtime_specs, key=_version_tuple_from_python_spec)
 
     venv_python = _ensure_uv_environment(
         project_root,

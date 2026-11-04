@@ -39,6 +39,16 @@ Python source. The provenance payload is currently an opaque
 pickle-based encoding, so cross-version golden comparison normalizes the payload
 bytes after verifying both expected and actual trailers round-trip.
 
+Those pickles only load on the Python minor version that wrote them. Python
+3.15 and later therefore keep their own pre-materialized goldens in
+`tests/data/goldens/provenance/<major.minor>/` (one per case). On those runtimes
+the test round-trips that version's golden instead of the canonical one and
+checks that its source matches the canonical golden apart from the payload. A
+missing file fails the test; it never falls back to another version's pickle.
+Running `regen-goldens --python 3.15` rewrites only
+`tests/data/goldens/provenance/3.15/` and leaves the canonical goldens alone.
+Generate them with `ASTICHI_LOWER_ENGINE=python` set.
+
 Structural snapshots are canonical JSON fixtures for intermediate lower-engine
 state. During migration they are managed by dedicated structural golden tests
 instead of the source fixture regeneration command. Those tests run only on the

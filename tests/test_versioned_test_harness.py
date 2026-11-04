@@ -8,6 +8,7 @@ from tests.versioned_test_harness import (
     build_run_tests_invocation,
     data_golden_dir,
     data_gold_src_dir,
+    data_provenance_golden_dir,
     discover_golden_cases,
     load_install_requirements,
     load_supported_runtime_specs,
@@ -15,7 +16,20 @@ from tests.versioned_test_harness import (
     resolve_requested_runtime_specs,
     runtime_tag,
     should_passthrough_run_tests_all_output,
+    uses_versioned_provenance,
 )
+
+
+def test_provenance_goldens_are_versioned_from_python_3_15() -> None:
+    project_root = Path("project")
+
+    assert not uses_versioned_provenance((3, 12))
+    assert not uses_versioned_provenance((3, 14))
+    assert uses_versioned_provenance((3, 15))
+    assert uses_versioned_provenance((3, 16))
+    assert data_provenance_golden_dir(project_root, runtime_version=(3, 15)) == (
+        project_root / "tests" / "data" / "goldens" / "provenance" / "3.15"
+    )
 
 
 def test_discover_golden_cases_reads_source_scripts(tmp_path: Path) -> None:
