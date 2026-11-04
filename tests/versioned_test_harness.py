@@ -476,7 +476,7 @@ def build_run_tests_invocation(
 ) -> list[str]:
     command = [
         python_executable,
-        str(script_path),
+        script_path.as_posix(),
         "run-tests",
         "--python",
         python_spec,
