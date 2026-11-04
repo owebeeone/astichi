@@ -44,7 +44,7 @@ enables PyO3's `abi3-py38` feature, and the 1.1.3 Windows module imports only
   version-specific Python DLL. A rebuild from the final hook gives the same tag
   and contents.
 - That single wheel installed into fresh CPython 3.12.14, 3.13.5, 3.14.7 and
-  3.15.0rc2 environments. Each loaded the native extension from
+  3.15.0rc2 environments, and later into CPython 3.15.2. Each loaded the native extension from
   `site-packages`, selected `native-rust`, and executed a minimal composition.
 - The full suite, run against each installed wheel with `src` off the import
   path and both lower engines in the matrix:
@@ -55,16 +55,24 @@ enables PyO3's `abi3-py38` feature, and the 1.1.3 Windows module imports only
   | 3.13.5 | 2556 | 2 | 104 |
   | 3.14.7 | 2646 | 2 | 15 |
   | 3.15.0rc2 | 2548 | 10 | 105 |
+  | 3.15.2 | 2548 | 10 | 105 |
 
   All failures also occur on unmodified `main` run from source, so they are
   not caused by this change:
   - `test_build_run_tests_invocation_preserves_pytest_args` (both engines,
     every version) compares a Windows `tests\...` path with the expected
     `tests/...`, a Windows-only test issue.
-  - Four `test_ast_goldens.py` fixtures (both engines, 3.15.0rc2 only) raise
-    the provenance round-trip mismatch in emit, including on the pure-Python
-    engine. This is a 3.15 pre-release AST difference, not packaging.
+  - Four `test_ast_goldens.py` fixtures (both engines, 3.15 only:
+    `defaulted_hole_bindings`, `import_arg_identifier`,
+    `pyimport_with_docstring_and_future`, `ref_param_hygiene`) raise the
+    provenance round-trip mismatch in emit, including on the pure-Python
+    engine. They fail identically on 3.15.0rc2 and the final 3.15.2, so this is
+    an existing Astichi 3.15 issue, not packaging. Whether it also occurs on
+    Linux/macOS 3.15 has not been checked.
 - The new hook tests pass (4 tests × 2 engine variants).
+- yidl-dataclass (its `transient-field` branch, pinned to Astichi 1.1.3) passes
+  its full suite on CPython 3.15.2 with this wheel installed: 318 passed and
+  1 skipped with each lower engine.
 
 ## Not verified
 
