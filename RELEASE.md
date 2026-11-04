@@ -26,6 +26,13 @@
 - GitHub Release creation triggers `.github/workflows/publish.yml`, which
   builds the full Linux/macOS/Windows wheel matrix and publishes through PyPI
   trusted publishing. Gearu does not upload packages locally.
+- The native crate uses PyO3's stable ABI (`abi3-py38`), so each platform ships
+  one `cp312-abi3` wheel that installs on CPython 3.12 and every later minor,
+  including releases newer than the CI matrix. On Windows the bundled module is
+  a plain `_astichi_native_engine.pyd`; `hatch_build.py` reads the abi3 setting
+  from `native_engine/Cargo.toml` rather than inferring it from filenames.
+  Through 1.1.3, Windows wheels were tagged per minor (cp312/cp313/cp314), so
+  Windows CPython 3.15 had no binary wheel.
 
 Prerequisites: Gearu 0.1.1 or later, Git, `uv`, Rust 1.85 or newer, and
 `gh` authenticated for this repository when publishing a GitHub Release.

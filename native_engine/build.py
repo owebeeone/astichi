@@ -69,6 +69,10 @@ def main() -> None:
     )
     if abi3_suffix:
         targets.append(HERE / f"{EXTENSION_STEM}{abi3_suffix}")
+    if os.name == "nt":
+        # Windows has no ".abi3.pyd" suffix: a stable-ABI module is a plain ".pyd",
+        # which every CPython from the crate's abi3 floor upward can import.
+        targets.append(HERE / f"{EXTENSION_STEM}.pyd")
     for target in targets:
         shutil.copy2(source, target)
         print(target)

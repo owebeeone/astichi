@@ -71,7 +71,9 @@ include = [
 ]
 
 [tool.cibuildwheel]
-# Release wheels: CPython 3.12–3.14 on common 64-bit platforms.
+# Release wheels: CPython 3.12–3.14 on common 64-bit platforms. The extension uses
+# the stable ABI, so each platform yields one cp312-abi3 wheel (Windows included);
+# cibuildwheel reuses and tests it on the later interpreters instead of rebuilding.
 build = "cp312-* cp313-* cp314-*"
 # `build` already limits interpreters; skip musllinux, free-threaded, and 32-bit targets.
 skip = ["*-musllinux_*", "cp3??t-*", "*-win32", "*-manylinux_i686"]

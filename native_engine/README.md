@@ -61,8 +61,14 @@ uv run python native_engine/build.py
 
 Release wheels and sdists built with `python -m build` compile the extension
 via the Hatch `hatch_build.py` hook (see `pyproject.toml`). PyPI publishes
-platform wheels for Linux, macOS, and Windows; `pip install` from sdist tries
-to compile when no matching wheel exists. Set `ASTICHI_SKIP_NATIVE_BUILD=1`
+platform wheels for Linux, macOS, and Windows; because the crate uses the
+stable ABI, one `cp312-abi3` wheel per platform covers CPython 3.12 and later.
+`pip install` from sdist tries to compile when no matching wheel exists.
+
+`build.py` copies the compiled library to the interpreter's version-specific
+name for local development, plus a stable-ABI name: `*.abi3.so` on Linux and
+macOS, and a plain `_astichi_native_engine.pyd` on Windows, which has no abi3
+suffix. Wheels bundle only the stable-ABI copy. Set `ASTICHI_SKIP_NATIVE_BUILD=1`
 for a Python-only install without Rust.
 
 The build copies an ignored extension artifact into `native_engine/` so

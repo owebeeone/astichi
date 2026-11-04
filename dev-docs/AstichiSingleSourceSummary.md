@@ -31,6 +31,12 @@ work.
   Generic Python-AST rebuilding retains its source registration path. See
   `StructuralHandoffTask.md` and `StructuralHandoffResult.md` for scope,
   validation and measurements. No release.
+- Windows wheels now use the stable ABI like Linux/macOS: `native_engine/build.py`
+  also writes a plain `_astichi_native_engine.pyd`, and `hatch_build.py` bundles
+  only that file under a `cp312-abi3-win_amd64` tag, deciding abi3 from the
+  PyO3 feature in `native_engine/Cargo.toml`. One wheel therefore covers
+  Windows CPython 3.12+ including 3.15, which had no binary wheel through
+  1.1.3. See `WindowsAbi3Wheels.md` for evidence. Unreleased.
 - Release preparation is configured through `gearu.toml`; `RELEASE.md` owns the
   release procedure and checks. Local candidate/exact-commit gates run the full
   declared Python test matrix, strict docs build, and isolated native wheel

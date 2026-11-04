@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import sysconfig
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +15,9 @@ from hatchling.builders.hooks.plugin.interface import BuildHookInterface
 ROOT = Path(__file__).resolve().parent
 NATIVE_DIR = ROOT / "native_engine"
 BUILD_SCRIPT = NATIVE_DIR / "build.py"
+CARGO_MANIFEST = NATIVE_DIR / "Cargo.toml"
+EXTENSION_STEM = "_astichi_native_engine"
+WINDOWS = os.name == "nt"
 
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
 
@@ -35,20 +39,38 @@ def _native_build_env() -> dict[str, str]:
     return env
 
 
-def _native_artifacts() -> list[Path]:
-    abi3 = sorted(
-        path
-        for path in NATIVE_DIR.glob("_astichi_native_engine*")
-        if path.is_file() and "abi3" in path.name
-    )
-    if abi3:
-        return abi3
+def _native_uses_stable_abi() -> bool:
+    """Whether the crate builds against the stable ABI (a PyO3 ``abi3*`` feature)."""
+    manifest = tomllib.loads(CARGO_MANIFEST.read_text(encoding="utf-8"))
+    pyo3 = manifest.get("dependencies", {}).get("pyo3", {})
+    features = pyo3.get("features", ()) if isinstance(pyo3, dict) else ()
+    return any(feature.startswith("abi3") for feature in features)
+
+
+def _abi3_artifacts() -> list[Path]:
+    if WINDOWS:
+        # Windows names a stable-ABI module plain ".pyd"; leave version-tagged copies out.
+        plain = NATIVE_DIR / f"{EXTENSION_STEM}.pyd"
+        return [plain] if plain.is_file() else []
     return sorted(
         path
-        for path in NATIVE_DIR.glob("_astichi_native_engine*")
+        for path in NATIVE_DIR.glob(f"{EXTENSION_STEM}*")
+        if path.is_file() and "abi3" in path.name
+    )
+
+
+def _native_artifacts() -> tuple[list[Path], bool]:
+    """Return the artifacts to bundle and whether they form an abi3 wheel."""
+    if _native_uses_stable_abi():
+        abi3 = _abi3_artifacts()
+        if abi3:
+            return abi3, True
+    return sorted(
+        path
+        for path in NATIVE_DIR.glob(f"{EXTENSION_STEM}*")
         if path.is_file()
         and (path.suffix in {".so", ".pyd"} or path.name.endswith(".dll"))
-    )
+    ), False
 
 
 class NativeExtensionBuildHook(BuildHookInterface):
@@ -83,7 +105,7 @@ class NativeExtensionBuildHook(BuildHookInterface):
             )
             return
 
-        artifacts = _native_artifacts()
+        artifacts, stable_abi = _native_artifacts()
         if not artifacts:
             if _env_enabled("ASTICHI_REQUIRE_NATIVE_BUILD"):
                 raise RuntimeError(
@@ -95,14 +117,12 @@ class NativeExtensionBuildHook(BuildHookInterface):
         for artifact in artifacts:
             force_include[str(artifact)] = artifact.name
         build_data["pure_python"] = False
-        build_data["tag"] = self._native_wheel_tag(artifacts)
+        build_data["tag"] = self._native_wheel_tag(stable_abi)
 
-    def _native_wheel_tag(self, artifacts: list[Path]) -> str:
+    def _native_wheel_tag(self, stable_abi: bool) -> str:
+        # An abi3 wheel built on CPython 3.N installs on 3.N and every later minor.
         python_tag = f"cp{sys.version_info.major}{sys.version_info.minor}"
-        if artifacts and "abi3" in artifacts[0].name:
-            abi_tag = "abi3"
-        else:
-            abi_tag = self._default_abi_tag()
+        abi_tag = "abi3" if stable_abi else self._default_abi_tag()
         platform_tag = self._platform_tag()
         return f"{python_tag}-{abi_tag}-{platform_tag}"
 
