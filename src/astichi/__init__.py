@@ -1,6 +1,6 @@
 """astichi — runtime AST composition and hygienic code generation for Python."""
 
-__version__ = '1.1.4'
+__version__ = '1.1.5'
 
 from astichi.builder import build
 from astichi.cache import GeneratedAstCache
