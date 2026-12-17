@@ -249,6 +249,8 @@ class Assembly:
         ):
             piece = self.parts[name]
             t = piece.translation
+            if "RuntimeError" in self.identifiers.get(name, {}).values():
+                raise Unsupported(f"{path}: identifier captures RuntimeError")
             if t.import_state and not state_available:
                 raise Unsupported(f"{path}: missing state export")
             if t.needs_values and not values_available:
@@ -281,6 +283,14 @@ class Assembly:
                 )
             args = []
             for key in t.keys:
+                # A use is dead only under a locally replaced fallback.
+                # An arbitrary numeral instantiates an erased argument.
+                if all(
+                    any(self.children(name, h) for h in path_to_use)
+                    for path_to_use in t.key_uses[key]
+                ):
+                    args.append("0")
+                    continue
                 supplied = self.bindings.get(name, {})
                 if key in supplied:
                     value = supplied[key]

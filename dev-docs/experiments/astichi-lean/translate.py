@@ -85,6 +85,7 @@ class Translation:
     def __init__(self, source: str):
         self.sites: dict[str, Site] = {}
         self.keys: list[str] = []
+        self.key_uses: dict[str, list[tuple[str, ...]]] = {}
         self.issues: list[str] = []
         self.setter = False
         self.authored = False
@@ -123,6 +124,8 @@ class Translation:
             return nodes
         fn = nodes[0]
         self.line = fn.lineno
+        if fn.name == "RuntimeError":
+            raise Unsupported("function captures the RuntimeError constructor")
         if fn.name in ("astichi_params", "astichi_elif"):
             raise Unsupported("structural payload, not an executable statement")
         if fn.type_params or fn.returns is not None:
@@ -149,12 +152,13 @@ class Translation:
         self.setter = True
         return fn.body[1:]
 
-    def index(self, node: ast.expr) -> str:
+    def index(self, node: ast.expr, ancestry: tuple[str, ...]) -> str:
         match node:
             case ast.Constant(value=n) if type(n) is int and n >= 0:
                 return str(n)
             case ast.Call(ast.Name("astichi_bind_external"), [ast.Name(name)], []):
                 name = identifier(name)
+                self.key_uses.setdefault(name, []).append(ancestry)
                 if name not in self.keys:
                     self.keys.append(name)
                 return "key_" + name
@@ -239,9 +243,9 @@ class Translation:
                     ast.Call(ast.Attribute(ast.Name("state"), method), [arg], [])
                 ):
                     if method == "_y_require_active_transaction":
-                        return f"(requireTx {self.index(arg)})"
+                        return f"(requireTx {self.index(arg, ancestry)})"
                     if method == "_y_ensure_working_transaction":
-                        return f"(ensureTx {self.index(arg)})"
+                        return f"(ensureTx {self.index(arg, ancestry)})"
         if self.setter:
             match node:
                 case ast.If() if matches_slots(node, read, read_closed, self.authored):

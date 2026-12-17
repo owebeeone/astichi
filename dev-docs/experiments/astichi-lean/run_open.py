@@ -90,6 +90,21 @@ example (h : Option Block) (active : Nat → Bool) :
             )
 
 
+def fingerprints(inputs: list[Path]) -> dict[str, str]:
+    return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in inputs}
+
+
+def publish(result: Path, report: dict, inputs: list[Path]) -> None:
+    encoded = json.dumps(report, indent=2) + "\n"
+    after = fingerprints(inputs)
+    changed = [
+        name for name, value in report["sha256"].items() if after.get(name) != value
+    ]
+    if changed:
+        raise RuntimeError(f"verification inputs changed: {changed}")
+    result.write_text(encoded)
+
+
 def main():
     from check import audit, command, lifecycle, sources
 
@@ -99,6 +114,31 @@ def main():
     target = Path("Composed.lean")
     result.unlink(missing_ok=True)
     target.unlink(missing_ok=True)
+    inputs = [
+        sources,
+        declaration,
+        gold,
+        *map(
+            Path,
+            (
+                "lean-toolchain",
+                "lakefile.toml",
+                "Open.lean",
+                "Model.lean",
+                "Contracts.lean",
+                "lifecycle.py",
+                "check.py",
+                "observe.py",
+                "open_cases.py",
+                "open_fragments.py",
+                "open_contract.py",
+                "test_open.py",
+                "translate.py",
+                "run_open.py",
+            ),
+        ),
+    ]
+    checked = fingerprints(inputs)
     runtime = lifecycle / ".venv/bin/python"
     build = command("lake", "build", "Open")
     laws = re.findall(r"^theorem (\w+)", Path("Open.lean").read_text(), re.M)
@@ -108,6 +148,7 @@ def main():
         lean=command("lean", "--version").strip(),
         python=sys.version,
         laws=laws,
+        sha256=checked,
         engines={},
     )
     for repo in (Path("../../.."), lifecycle):
@@ -175,14 +216,17 @@ def main():
         for name, case in cases.items():
             if name in outputs or name in (
                 "Simple",
+                "LateBinding",
                 "Absent",
                 "Present",
                 "Ordered",
                 "Discarded",
+                "ErasedKey",
             ):
                 assert name + ".materialized" in names
             if name in (
                 "Simple",
+                "LateBinding",
                 "DefaultCase",
                 "Inspected",
                 "Prebound",
@@ -247,34 +291,7 @@ def main():
         "collection conversion and rollback": "unsupported",
         "arbitrary Python effects": "unsupported",
     }
-    inputs = [
-        sources,
-        declaration,
-        gold,
-        *map(
-            Path,
-            (
-                "lean-toolchain",
-                "lakefile.toml",
-                "Open.lean",
-                "Model.lean",
-                "Contracts.lean",
-                "lifecycle.py",
-                "check.py",
-                "observe.py",
-                "open_cases.py",
-                "open_fragments.py",
-                "open_contract.py",
-                "test_open.py",
-                "translate.py",
-                "run_open.py",
-            ),
-        ),
-    ]
-    report["sha256"] = {
-        p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in inputs
-    }
-    result.write_text(json.dumps(report, indent=2) + "\n")
+    publish(result, report, inputs)
 
 
 if __name__ == "__main__":

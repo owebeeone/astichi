@@ -48,6 +48,9 @@ library. It runs independently of the two earlier experiments.
    Classical.choice. The local `open-results.json` records both engines,
    obligations, diagnostics, versions, hashes and observations. The two Lean
    files show the last engine run. The report contains both sets of cases.
+   Run one instance at a time in a stable checkout. The runner compares
+   input hashes before verification and before publishing its results.
+   It cannot detect transient edits restored between these observations.
 
 ## Use the observer
 
@@ -103,13 +106,25 @@ write. The contract is deliberately weaker than successful update.
 | Make the claim falsifiable | Lean refutes owner protection on a wrong first key and on two wrong keys. Equal input returns early in the former, a changed input writes without permission in the latter. A direct attempt to reuse the correct proof for the wrong owner fails at the wiring premise. |
 | Classify results | Proven denotes a checked theorem. Disproven requires a checked negative witness. An unsuccessful proof without a witness is unproven. Unknown execution semantics are unsupported. Tool or audit failure aborts the run without publishing a success report. The regression harness expects the negative cases and cannot certify all cases simply by exiting successfully. |
 
+## Additional controls from the implementation review
+
+An insertion made before binding retains a premise equating the symbolic
+index with the owner in the fixture's identity map. After binding, Lean must
+establish that equality. Replacing a fallback removes an index obligation
+only if every use of that index is inside discarded code. Lean checks that
+the resulting block is independent of the discarded argument.
+
+The observer refuses a function named or bound to RuntimeError. That name
+can capture the exception constructor. Other global bindings and dispatch
+must meet the assumptions below.
+
 ## Evidence and trust boundary
 
 The clean run used CPython 3.14.3 for both Astichi engines with the matrix
 disabled and CPython 3.12.12 for Lifecycle execution. Nine shared laws,
-four open theorems and 106 generated theorem checks per engine passed.
-The 106 include 45 comparisons against Python, five inputs for each of nine
-setter variants. The same scenarios ran twice. Thirteen focused observer tests
+four open theorems and 112 generated theorem checks per engine passed.
+The 112 include 45 comparisons against Python, five inputs for each of nine
+setter variants. The same scenarios ran twice. Seventeen focused observer tests
 also passed per engine.
 
 The supported subset covers synchronous invocation, constant conditions,

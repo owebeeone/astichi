@@ -51,12 +51,15 @@ theorem activeGuard (i : Nat) (h : {typ}) (c : Context) (g : Nat)
                 continue
             params = item["parameters"]
             binders = " ".join(f"({p} : {typ})" for p, typ in params.items())
+            index = f"index_root_{self.key}"
+            if index in params:
+                binders += f" (wire : {index} = {owner})"
             args = " ".join(params)
             theorem += f"""
 theorem stage{n} {binders} (active : Nat → Bool) :
     Protects (model_stage{n} {args}) ⟨id,active⟩ {owner} := by
   apply {reference}.openGuard
-  rfl
+  {"exact wire" if index in params else "rfl"}
 """
         if closed and "unsupported" not in a.history[-1]:
             theorem += f"""

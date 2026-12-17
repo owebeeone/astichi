@@ -100,6 +100,26 @@ theorem orderedWrites :
     (execute model_complete ⟨id, fun _ => true⟩ 0 0 initial).2.trace =
       [.lookup 1, .entered, .write 1, .write 2] := rfl
 """, True
+    late = Assembly(Fragment.compile("Guard", guard_source))
+    late.add("Guard", "body", Fragment.compile("Empty", "pass"))
+    late.bind("Guard", values={"group": 1})
+    yield "LateBinding", late, simple_contract.apply(
+        late, "SimpleRule", owner, closed=True
+    ), True
+    erased = Assembly(
+        Fragment.compile(
+            "Root",
+            """def f(state):
+    with astichi_hole(body) as astichi_fallback:
+        state._y_require_active_transaction(astichi_bind_external(group))
+""",
+        )
+    )
+    erased.add("Root", "body", Fragment.compile("Empty", "pass"))
+    yield "ErasedKey", erased, """
+theorem independent (i : Nat) :
+    model_stage0 i (some piece_Empty) = model_complete := rfl
+""", True
     source = property_source()
     root = property_case(source)
     yield "DefaultCase", root, guard_contract(root, owner) + """

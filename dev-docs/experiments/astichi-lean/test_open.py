@@ -130,6 +130,91 @@ class OpenTests(unittest.TestCase):
 
         self.assertEqual(quote('a"\nb'), r'"a\"\x0ab"')
 
+    def test_exception_identity(self):
+        from translate import Translation
+
+        for fn, target in [
+            ("RuntimeError", None),
+            ("name__astichi_arg__", "RuntimeError"),
+            ("name__astichi_arg__", "ordinary"),
+            ("ordinary", None),
+        ]:
+            for bind_first in (True, False):
+                with self.subTest(fn=fn, target=target, bind_first=bind_first):
+                    a = Assembly(
+                        Fragment.compile("Root", f"def {fn}(state): astichi_hole(body)")
+                    )
+                    if target and bind_first:
+                        a.bind("Root", names={"name": target})
+                    a.add(
+                        "Root",
+                        "body",
+                        Fragment.compile("Throw", "raise RuntimeError()"),
+                    )
+                    if target and not bind_first:
+                        a.bind("Root", names={"name": target})
+                    src = a.close()
+                    scope = {}
+                    exec(src, scope)
+                    name = target or fn
+                    captured = name == "RuntimeError"
+                    with self.assertRaises(TypeError if captured else RuntimeError):
+                        scope[name](None)
+                    self.assertEqual(bool(Translation(src).issues), captured)
+                    if captured:
+                        with self.assertRaisesRegex(Unsupported, "RuntimeError"):
+                            a.application(closing=True)
+                    else:
+                        self.assertEqual(a.application(closing=True).parameters, {})
+
+    def test_fallback_key_liveness(self):
+        call = "state._y_require_active_transaction(astichi_bind_external(group))"
+        source = (
+            f"def f(state):\n with astichi_hole(body) as astichi_fallback:\n  {call}\n"
+        )
+        for suffix in ("", f" {call}\n"):
+            a = Assembly(Fragment.compile("Root", source + suffix))
+            with self.assertRaisesRegex(ValueError, "group"):
+                a.application(closing=True)
+            a.add("Root", "body", Fragment.compile("Empty", "pass"))
+            if suffix:
+                with self.assertRaisesRegex(ValueError, "group"):
+                    a.application(closing=True)
+                a.bind("Root", values={"group": 1})
+                self.assertIn("_y_require_active_transaction(1)", a.close())
+            else:
+                self.assertNotIn("index_root_group", a.open_term())
+                self.assertTrue(a.close().endswith("pass"))
+            self.assertFalse(a.application(closing=True).parameters)
+
+    def test_wiring_until_bound(self):
+        from open_cases import guard_source, simple_contract
+
+        a = Assembly(Fragment.compile("Guard", guard_source))
+        a.add("Guard", "body", Fragment.compile("Empty", "pass"))
+        a.bind("Guard", values={"group": 1})
+        proof = simple_contract.apply(a, "SimpleRule", 1)
+        self.assertIn("index_root_group = 1", proof)
+        self.assertNotIn("wire", proof.split("theorem stage2")[1])
+
+    def test_changed_inputs_withhold_results(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from run_open import fingerprints, publish
+
+        with TemporaryDirectory() as d:
+            src = Path(d) / "Open.lean"
+            result = Path(d) / "report.json"
+            src.write_text("checked")
+            report = {"sha256": fingerprints([src])}
+            publish(result, report, [src])
+            self.assertTrue(result.is_file())
+            result.unlink()
+            src.write_text("unchecked")
+            with self.assertRaisesRegex(RuntimeError, "Open.lean"):
+                publish(result, report, [src])
+            self.assertFalse(result.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
