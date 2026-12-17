@@ -1,0 +1,10 @@
+.lake/
+lake-manifest.json
+Evidence.lean
+results.json
+__pycache__/
+ReuseEvidence.lean
+reuse-results.json
+Composed.lean
+open-results.json
+Before.lean

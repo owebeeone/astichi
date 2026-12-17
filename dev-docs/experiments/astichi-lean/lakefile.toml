@@ -1,0 +1,5 @@
+name = "guardprobe"
+defaultTargets = ["Evidence"]
+[[lean_lib]]
+name = "Evidence"
+roots = ["Model", "Contracts", "Reuse", "Open", "Evidence"]

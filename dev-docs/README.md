@@ -25,6 +25,10 @@ These remain proposals, not current behavior:
   The [design](proposals/AstichiLeanDesign.md) and
   [implementation plan](proposals/AstichiLeanImplementationPlan.md) passed
   [review for a proposed experiment](proposals/AstichiLeanDesign-ReviewCheckpoint.md).
+  The [open-fragment implementation](experiments/astichi-lean/OpenFragments.md)
+  checks the original requirements against the working subset.
+  The [guard experiment](experiments/astichi-lean/README.md) records proof scope,
+  reproducible checks and outstanding limitations.
   See the separate [fallback metadata finding](proposals/AstichiLeanFindings.md).
 - [Python 3.11 compatibility plan](proposals/Python311CompatibilityPlan.md) and
   [short design](proposals/Python311CompatibilityDesign.md): scope narrowed by
