@@ -114,8 +114,9 @@ establish that equality. Replacing a fallback removes an index obligation
 only if every use of that index is inside discarded code. Lean checks that
 the resulting block is independent of the discarded argument.
 
-The observer refuses a function named or bound to RuntimeError. That name
-can capture the exception constructor. Other global bindings and dispatch
+The observer refuses a function named or bound to RuntimeError after Python
+identifier normalisation. It conservatively refuses marker-bearing target
+names because removing a marker can change constructor resolution. Other global bindings and dispatch
 must meet the assumptions below.
 
 ## Evidence and trust boundary

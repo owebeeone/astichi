@@ -135,6 +135,10 @@ class OpenTests(unittest.TestCase):
 
         for fn, target in [
             ("RuntimeError", None),
+            ("RuntimeError__astichi_keep__", None),
+            ("name__astichi_arg__", "RuntimeError__astichi_keep__"),
+            ("name__astichi_arg__", "Runtime\N{FULLWIDTH LATIN CAPITAL LETTER E}rror"),
+            ("name__astichi_arg__", "\N{FULLWIDTH LATIN CAPITAL LETTER R}untimeError"),
             ("name__astichi_arg__", "RuntimeError"),
             ("name__astichi_arg__", "ordinary"),
             ("ordinary", None),
@@ -156,12 +160,14 @@ class OpenTests(unittest.TestCase):
                     src = a.close()
                     scope = {}
                     exec(src, scope)
-                    name = target or fn
-                    captured = name == "RuntimeError"
+                    captured = (target or fn) != "ordinary"
+                    name = "RuntimeError" if captured else "ordinary"
                     with self.assertRaises(TypeError if captured else RuntimeError):
                         scope[name](None)
                     self.assertEqual(bool(Translation(src).issues), captured)
                     if captured:
+                        self.assertIn("unsupported", a.history[-1])
+                        self.assertNotIn("parameters", a.history[-1])
                         with self.assertRaisesRegex(Unsupported, "RuntimeError"):
                             a.application(closing=True)
                     else:

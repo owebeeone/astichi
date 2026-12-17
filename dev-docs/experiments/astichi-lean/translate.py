@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import unicodedata
 from dataclasses import dataclass
 
 
@@ -43,6 +44,19 @@ def identifier(name: str) -> str:
     if not name.isascii() or not name.isidentifier():
         raise Unsupported(f"identifier outside the Lean adapter alphabet: {name!r}")
     return name
+
+
+def check_constructor_binding(name: str) -> None:
+    """Conservative admission for names that can hide the builtin exception."""
+    # Python normalises identifiers while parsing. Astichi may strip a
+    # marker before emitting source. Do not infer safety for marked names.
+    effective = unicodedata.normalize("NFKC", name)
+    if (
+        effective == "RuntimeError"
+        or "__astichi_" in effective
+        or not effective.isidentifier()
+    ):
+        raise Unsupported(f"possible RuntimeError capture by {name!r}")
 
 
 def target(node: ast.expr) -> str | None:
@@ -124,8 +138,8 @@ class Translation:
             return nodes
         fn = nodes[0]
         self.line = fn.lineno
-        if fn.name == "RuntimeError":
-            raise Unsupported("function captures the RuntimeError constructor")
+        # A name hole is checked again on each actual identifier binding.
+        check_constructor_binding(fn.name.removesuffix("__astichi_arg__"))
         if fn.name in ("astichi_params", "astichi_elif"):
             raise Unsupported("structural payload, not an executable statement")
         if fn.type_params or fn.returns is not None:

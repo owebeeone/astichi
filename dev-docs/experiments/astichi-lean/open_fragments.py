@@ -9,7 +9,13 @@ import json
 import astichi
 from astichi.asttools import shapes
 
-from translate import Translation, Unsupported, identifier, sequence
+from translate import (
+    Translation,
+    Unsupported,
+    check_constructor_binding,
+    identifier,
+    sequence,
+)
 
 SETTER_NAMES = dict(
     property_getter_name="audit",
@@ -249,8 +255,11 @@ class Assembly:
         ):
             piece = self.parts[name]
             t = piece.translation
-            if "RuntimeError" in self.identifiers.get(name, {}).values():
-                raise Unsupported(f"{path}: identifier captures RuntimeError")
+            for slot, value in self.identifiers.get(name, {}).items():
+                try:
+                    check_constructor_binding(value)
+                except Unsupported as problem:
+                    raise Unsupported(f"{path}.{slot}: {problem}") from problem
             if t.import_state and not state_available:
                 raise Unsupported(f"{path}: missing state export")
             if t.needs_values and not values_available:
