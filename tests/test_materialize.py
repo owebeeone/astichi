@@ -17,6 +17,75 @@ def test_materialize_produces_valid_composable() -> None:
     assert "value = 1" in ast.unparse(result.tree)
 
 
+def test_snapshot_distinguishes_same_spelling_across_insertions() -> None:
+    builder = astichi.build()
+    builder.add.Host(astichi.compile("value = 1\nastichi_hole(body)"))
+    builder.add.Piece(astichi.compile("value = 2"))
+    builder.Host.body.add.Piece()
+    snapshot = builder.build().binding_snapshot()
+    first, second = snapshot.decisions
+    assert first.source_name == second.source_name == "value"
+    assert first.scope_id != second.scope_id
+    assert first.emitted_name != second.emitted_name
+    assert [stmt.targets[0].id for stmt in snapshot.tree.body] == [
+        first.emitted_name,
+        second.emitted_name,
+    ]
+
+
+def test_snapshot_follows_selected_engine_through_nested_blocks() -> None:
+    builder = astichi.build()
+    builder.add.Host(astichi.compile("def fn():\n astichi_hole(a)\n return renamed"))
+    wrapper = astichi.compile("class C:\n astichi_import(x)\n astichi_hole(b)")
+    builder.add.Wrapper(wrapper.bind_identifier(x="renamed"))
+    builder.add.Leaf(astichi.compile("astichi_import(x,outer_bind=True)\nz=x"))
+    builder.Host.a.add.Wrapper()
+    builder.Wrapper.b.add.Leaf()
+    built = builder.build()
+    snapshot = built.binding_snapshot()
+
+    before, after = snapshot.template, snapshot.tree
+    assert ast.dump(after) == ast.dump(built.to_executable_ast())
+    write, local, outer = snapshot.decisions
+    assert write.is_binding and not local.is_binding and not outer.is_binding
+    assert local.source_name == outer.source_name == "renamed"
+    assert local.scope_id == outer.scope_id
+    assert local.emitted_name == outer.emitted_name == "renamed"
+    assert local.path == ("body", 0, "body", 0, "body", 0, "value")
+    assert before.body[0].body[0].body[0].value.id == local.source_name
+    assert after.body[0].body[0].body[0].value.id == local.emitted_name
+    assert after.body[0].body[1].value.id == outer.emitted_name
+    host, wrapper_stmt, leaf, tail = snapshot.statements
+    assert host.blocks == tail.blocks
+    assert wrapper_stmt.blocks[:-1] == host.blocks
+    assert leaf.blocks[:-1] == wrapper_stmt.blocks
+    assert [block.target for block in leaf.blocks[-2:]] == ["a", "b"]
+    before.body.clear()
+    after.body.clear()
+    assert snapshot.tree.body and snapshot.template.body
+    assert built.binding_snapshot().decisions == snapshot.decisions
+
+
+def test_snapshot_keeps_argument_and_read_in_the_same_scope() -> None:
+    snapshot = astichi.compile("def fn(x):\n return x").binding_snapshot()
+    arg, read = snapshot.decisions
+    assert arg.path == ("body", 0, "args", "args", 0)
+    assert arg.is_binding and not read.is_binding
+    assert arg.scope_id == read.scope_id
+    assert arg.ordinal != read.ordinal
+    assert arg.emitted_name == read.emitted_name == "x"
+
+
+def test_snapshot_rejects_open_and_already_lowered_inputs() -> None:
+    from dataclasses import replace
+
+    with pytest.raises(ValueError, match="mandatory holes remain unresolved"):
+        astichi.compile("astichi_hole(body)").binding_snapshot()
+    closed = astichi.compile("x = 1")
+    with pytest.raises(ValueError, match="after assembler lowering"):
+        replace(closed, _already_materialized=True).binding_snapshot()
+
+
 def test_materialize_rejects_unresolved_holes() -> None:
     compiled = astichi.compile("astichi_hole(body)\n")
 

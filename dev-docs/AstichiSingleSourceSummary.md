@@ -13,6 +13,28 @@ work.
 
 ## 1. Current snapshot
 
+- A function's explicitly bound import reserves its resolved name in that
+  function's hygiene domain. An inserted private writer cannot take the
+  name from the import, even when that writer is visited before the first
+  read. An inserted writer that imports the same binding can update it.
+  Both engine paths use this rule during materialization.
+
+- Explicit `astichi_import` wiring includes declarations in ordinary Python
+  classes in the owning Astichi scope, including classes under control flow.
+  Collecting only leading statements loses the declaration and can give
+  nested `outer_bind=True` readers an unbound hygienic name. The declaration
+  and its references must reach hygiene with the same resolved name. A fresh
+  insertion owns its own declarations. See [boundary markers](../docs/reference/scoping-hygiene.md#boundary-markers).
+
+- Opt-in binding evidence for the Python materializer is described in
+  [Materialize and emit](../docs/reference/materialize-and-emit.md).
+  A binding snapshot associates surviving lexical occurrences and statement
+  contributions with paths in the executable tree from the same run.
+  A name supplied to an inner scope need not share the outer storage slot.
+  The snapshot does not change allocation, caching or normal emission.
+  Already lowered assembler artifacts lack that evidence and must refuse
+  the request. Astichi has no dependency on a verification backend.
+
 - Python 3.11 compatibility remains unimplemented. On 2026-10-14 the user
   narrowed the [plan](proposals/Python311CompatibilityPlan.md) and
   [design](proposals/Python311CompatibilityDesign.md): native constructor fixes,

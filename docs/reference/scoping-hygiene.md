@@ -200,6 +200,22 @@ scope boundary.
 Boundary markers make sharing source-visible, which keeps generated code
 reviewable and round-trippable.
 
+An ordinary Python class does not start a new Astichi insertion.
+An `astichi_import(x)` declared inside it still belongs
+to the surrounding piece. Applying `.bind_identifier(x="renamed")` to that
+piece rewrites the declaration and its uses together. A child inserted
+into the class can then use `astichi_import(x, outer_bind=True)` to read
+`renamed`. Normal Python storage rules still apply. An assignment to
+`renamed` inside the class writes the class attribute and leaves the
+enclosing function's value alone.
+
+An explicit function import also reserves its resolved spelling for the
+function. Suppose `fn` declares `astichi_import(x)` bound to `renamed`,
+then a body hole, then `return x`. A piece that inserts its own private
+assignment to `renamed` receives a fresh local. The function still reads
+the original value. A piece that declares `astichi_import(x, outer_bind=True)`
+and assigns to `x` deliberately updates the imported binding.
+
 ## What hygiene does not do
 
 Astichi hygiene is about composition-time identifier safety.

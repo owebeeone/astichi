@@ -12,6 +12,66 @@ from astichi.lowering import MARKERS_BY_NAME
 from astichi.model.ports import IDENTIFIER
 
 
+@pytest.mark.parametrize("result", ["x", "renamed", "observed"])
+@pytest.mark.parametrize("shared", [False, True])
+def test_function_import_reserves_the_alias(result: str, shared: bool) -> None:
+    builder = astichi.build()
+    host = astichi.compile(
+        "def fn():\n astichi_import(x)\n astichi_hole(a)"
+        + ("" if result == "observed" else "\n return " + result)
+    )
+    builder.add.Host(host.bind_identifier(x="renamed"))
+    tail = "\nreturn observed" if result == "observed" else ""
+    if shared:
+        writer = astichi.compile("astichi_import(x,outer_bind=True)\nx=5\nobserved=x" + tail)
+    else:
+        writer = astichi.compile(
+            "slot__astichi_arg__=5\nobserved=astichi_pass(x,outer_bind=True)" + tail
+        ).bind_identifier(slot="renamed")
+    builder.add.Writer(writer)
+    builder.Host.a.add.Writer()
+    namespace = {"renamed": 22, "x": 11}
+    exec(compile(builder.build().to_executable_ast(), "<test>", "exec"), namespace)
+    assert namespace["fn"]() == (5 if shared else 22)
+
+
+@pytest.mark.parametrize("bind", ["piece", "edge"])
+@pytest.mark.parametrize("body", ["z=x", "x=5"])
+def test_explicit_class_import_reaches_inner_insert(bind: str, body: str) -> None:
+    builder = astichi.build()
+    host = astichi.compile("def fn():\n astichi_hole(a)\n return C, renamed")
+    wrapper = astichi.compile("class C:\n astichi_import(x)\n astichi_hole(b)")
+    builder.add.Host(host)
+    if bind == "piece":
+        builder.add.Wrapper(wrapper.bind_identifier(x="renamed"))
+        builder.Host.a.add.Wrapper()
+    else:
+        builder.add.Wrapper(wrapper)
+        builder.Host.a.add.Wrapper(arg_names={"x": "renamed"})
+    builder.add.Leaf(astichi.compile("astichi_import(x,outer_bind=True)\n" + body))
+    builder.Wrapper.b.add.Leaf()
+    built = builder.build()
+    namespace = {"renamed": 22}
+    exec(compile(built.to_executable_ast(), "<test>", "exec"), namespace)
+    cls, outside = namespace["fn"]()
+    assert outside == 22
+    if body == "z=x":
+        assert cls.z == 22
+    else:
+        assert cls.renamed == 5
+
+
+def test_bound_function_import_reuses_its_parameter() -> None:
+    b = astichi.build()
+    host = astichi.compile("def fn(x):\n astichi_import(x)\n astichi_hole(a)\n return x")
+    b.add.Host(host.bind_identifier(x="renamed"))
+    b.add.Writer(astichi.compile("renamed=5"))
+    b.Host.a.add.Writer()
+    namespace = {"renamed": 22}
+    exec(compile(b.build().to_executable_ast(), "<test>", "exec"), namespace)
+    assert namespace["fn"](renamed=42) == 42
+
+
 def test_import_and_pass_markers_are_registered() -> None:
     # Issue 006: `astichi_import` and `astichi_pass` are recognised
     # marker surfaces and both carry a name-bearing first argument.

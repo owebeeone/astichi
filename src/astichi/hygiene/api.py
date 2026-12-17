@@ -15,7 +15,13 @@ from astichi.asttools import (
     is_expression_insert_call,
 )
 from astichi.lowering import RecognizedMarker, marker_metadata_name_node_ids
-from astichi.lowering.markers import inactive_fallback_body_node_ids
+from astichi.lowering.markers import (
+    IMPORT,
+    PASS,
+    boundary_explicit_bind_enabled,
+    inactive_fallback_body_node_ids,
+    is_call_to_marker,
+)
 from astichi.model.basic import BasicComposable
 from astichi.model.semantics import SemanticSingleton
 
@@ -914,7 +920,8 @@ class _ScopeIdentityVisitor(ast.NodeVisitor):
         # Imported-name origin is stable for a given Astichi scope, so
         # repeated reads of the same imported name in that scope can
         # reuse one ancestor-resolution result.
-        self.import_origin_scope_cache: dict[tuple[ScopeId, str], ScopeId] = {}
+        self.import_origin_scope_cache: dict[tuple[int, ScopeId, str], ScopeId] = {}
+        self.function_imports: dict[tuple[int, str], ScopeId] = {}
         self.python_bindings = _ScopeBindingCollector().bindings_by_scope
         self.python_scope_bindings: dict[int, frozenset[str]] = {}
         self.python_scope_stack: list[frozenset[str]] = []
@@ -988,6 +995,11 @@ class _ScopeIdentityVisitor(ast.NodeVisitor):
             else:
                 role = INTERNAL_LEXICAL_ROLE
                 scope_id = self._import_origin_scope(node.id)
+                if (
+                    isinstance(node.ctx, ast.Load)
+                    and self.function_imports.get((collision_domain, node.id)) == scope_id
+                ):
+                    role = PRESERVED_LEXICAL_ROLE
         elif isinstance(node.ctx, ast.Load):
             synthetic_scope = self._current_synthetic_binding_scope(node.id)
             if (
@@ -1038,6 +1050,25 @@ class _ScopeIdentityVisitor(ast.NodeVisitor):
         )
 
     def visit_Call(self, node: ast.Call) -> None:
+        # The marker's argument normally disappears during stripping.
+        # Count a pass through an explicit function import as a real read,
+        # including when it is the only read in the function.
+        if is_call_to_marker(node, PASS) and node.args and isinstance(node.args[0], ast.Name):
+            target = node.args[0]
+            domain = self._current_collision_domain()
+            owner = self.function_imports.get((domain, target.id))
+            if owner is not None:
+                self.occurrences.append(
+                    LexicalOccurrence(
+                        raw_name=target.id,
+                        scope_id=owner,
+                        collision_domain=domain,
+                        role=PRESERVED_LEXICAL_ROLE,
+                        binding_kind=REFERENCE_OCCURRENCE,
+                        ordinal=next(self.ordinal_counter),
+                        node=target,
+                    )
+                )
         for binding in self.synthetic_bindings_by_declaration_id.get(id(node), ()):
             scope_id = self._synthetic_binding_scope(binding)
             self.astichi_scope_synthetic_bindings_stack[-1][binding.raw_name] = (
@@ -1097,6 +1128,8 @@ class _ScopeIdentityVisitor(ast.NodeVisitor):
         self.python_scope_owner_stack.append(self._current_scope())
         pushed_collision_domain = self._push_function_collision_domain_if_needed(node)
         try:
+            if pushed_collision_domain:
+                self._record_function_imports(node)
             self.generic_visit(node)
         finally:
             if pushed_collision_domain:
@@ -1110,6 +1143,24 @@ class _ScopeIdentityVisitor(ast.NodeVisitor):
             self.python_scope_stack.pop()
             self.python_parameter_stack.pop()
             self.python_scope_owner_stack.pop()
+
+    def _record_function_imports(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+        """Pin reads of resolved imports in this function's domain only."""
+        for statement in node.body:
+            if not isinstance(statement, ast.Expr):
+                continue
+            call = statement.value
+            if not (
+                isinstance(call, ast.Call)
+                and is_call_to_marker(call, IMPORT)
+                and boundary_explicit_bind_enabled(call)
+                and len(call.args) == 1
+                and isinstance(call.args[0], ast.Name)
+            ):
+                continue
+            self.function_imports[self._current_collision_domain(), call.args[0].id] = (
+                self._current_scope()
+            )
 
     def generic_visit(self, node: ast.AST) -> None:
         if isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -1169,7 +1220,8 @@ class _ScopeIdentityVisitor(ast.NodeVisitor):
         import it. That outer scope owns the binding that every import
         in the chain aliases through.
         """
-        cache_key = (self._current_scope(), raw_name)
+        domain = self._current_collision_domain()
+        cache_key = (domain, self._current_scope(), raw_name)
         cached = self.import_origin_scope_cache.get(cache_key)
         if cached is not None:
             return cached
@@ -1179,8 +1231,15 @@ class _ScopeIdentityVisitor(ast.NodeVisitor):
             self.import_origin_scope_cache[cache_key] = synthetic_scope
             return synthetic_scope
 
+        # A real function starts a new collision domain. A chain of
+        # forwarded imports can reach its explicit declaration but must
+        # not walk past it into the enclosing module or another function.
+        function_owner = self.function_imports.get((domain, raw_name))
         scope_index = len(self.scope_stack) - 1
         while scope_index > 1:
+            if self.scope_stack[scope_index] == function_owner:
+                self.import_origin_scope_cache[cache_key] = function_owner
+                return function_owner
             parent_index = scope_index - 1
             if parent_index < 2:
                 result = self.scope_stack[parent_index]

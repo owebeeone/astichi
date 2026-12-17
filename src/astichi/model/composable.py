@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     import ast
 
+    from astichi.materialize.bindings import BindingSnapshot
     from astichi.model.descriptors import ComposableDescription
 
 
@@ -25,6 +26,10 @@ class Composable(ABC):
     @abstractmethod
     def to_executable_ast(self) -> "ast.Module":
         """Return a caller-owned executable AST for this composable."""
+
+    def binding_snapshot(self) -> BindingSnapshot:
+        """Materialize with occurrence-level binding evidence when available."""
+        raise NotImplementedError("this composable does not expose binding evidence")
 
     @abstractmethod
     def materialize(self) -> object:

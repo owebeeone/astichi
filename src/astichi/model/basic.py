@@ -36,6 +36,7 @@ from astichi.perf_counters import active_perf_counters
 
 if TYPE_CHECKING:
     from astichi.hygiene import NameClassification
+    from astichi.materialize.bindings import BindingSnapshot
     from astichi.lower_engine.facade import LowerTemplateBinding
     from astichi.model.descriptors import ComposableDescription
 
@@ -214,6 +215,18 @@ class BasicComposable(Composable):
         from astichi.materialize import to_executable_ast
 
         return to_executable_ast(self)
+
+    def binding_snapshot(self) -> BindingSnapshot:
+        """Capture lexical decisions before flattening the insertions."""
+        from astichi.materialize.api import materialize_composable
+        from astichi.materialize.bindings import BindingCapture
+
+        if self._already_materialized:
+            raise ValueError("binding evidence unavailable after assembler lowering")
+        capture = BindingCapture()
+        result = materialize_composable(self, _capture=capture)
+        ast.fix_missing_locations(result.tree)
+        return capture.finish(result.tree)
 
     def materialize(self) -> "BasicComposable":
         from astichi.materialize import materialize_composable

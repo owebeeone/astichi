@@ -1,5 +1,42 @@
 # Materialize and emit
 
+## Inspect binding decisions
+
+Call `binding_snapshot()` on a compiled or built composable **before**
+materialization when a consumer needs the solver's actual name choices.
+It runs the normal completeness checks. Use `describe()` for open demands.
+
+```python
+import astichi
+
+builder = astichi.build()
+builder.add.Host(astichi.compile("value = 1\nastichi_hole(body)"))
+builder.add.Piece(astichi.compile("value = 2"))
+builder.Host.body.add.Piece()
+snapshot = builder.build().binding_snapshot()
+tree = snapshot.tree
+for decision in snapshot.decisions:
+    print(decision.path, decision.source_name, decision.emitted_name)
+```
+
+Paths are tuples of AST field names and zero-based list indices starting
+at the returned module. `tree` returns a fresh executable copy. `template`
+returns a separate copy with the same structural substitutions, before
+lexical renaming. **Never execute the template.** Each decision records
+the name entering hygiene after boundary substitution, its scope and
+collision domain, and the final spelling. A generated name with no
+surviving lexical occurrence has no source identity. The final name
+is still known. Class and function declaration strings and attribute
+labels are outside the name and argument record set.
+
+`statements` associates each surviving statement with its ordered ancestry
+of block insertions. A block carries its target and an occurrence number
+local to this snapshot. Expression, parameter and clause insertions are
+already realized. These records describe one assembly. Request a fresh
+snapshot after changing the composition. Already lowered assembler
+results cannot recover these decisions and raise `ValueError`. Normal
+execution and serialization do not request or persist this information.
+
 ## `materialize()`
 
 **`materialize()`** validates a `Composable` and produces a **closed** value for

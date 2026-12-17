@@ -5,6 +5,10 @@ from __future__ import annotations
 import ast
 import re
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from astichi.materialize.bindings import BindingCapture
 
 from astichi.ast_provenance import (
     astichi_source_file,
@@ -807,10 +811,8 @@ def _rewrite_identifier_demands_in_body(
     rewritten_body: list[ast.stmt] = []
     for statement in body:
         info = boundary_import_statement(statement)
-        if info is not None and info[0] in import_bindings:
-            if remove_imports:
-                continue
-            _rewrite_boundary_import_name(statement, import_bindings[info[0]])
+        if remove_imports and info is not None and info[0] in import_bindings:
+            continue
         rewritten = arg_resolver.visit(statement)
         if rewritten is None:
             continue
@@ -820,11 +822,7 @@ def _rewrite_identifier_demands_in_body(
 
 
 def _declared_import_like_names_in_body(body: list[ast.stmt]) -> frozenset[str]:
-    names: set[str] = set()
-    for statement in body:
-        info = boundary_import_statement(statement)
-        if info is not None:
-            names.add(info[0])
+    names = set(_declared_imports_in_body(body))
     for statement in body:
         for node in ast.walk(statement):
             if not isinstance(node, ast.Call) or not is_astichi_funcargs_call(node):
@@ -3321,6 +3319,7 @@ def materialize_composable(
     composable: BasicComposable,
     *,
     comment_policy: _CommentMaterializationPolicy = _EXECUTABLE_COMMENT_POLICY,
+    _capture: BindingCapture | None = None,
 ) -> BasicComposable:
     """Materialize a composable: validate completeness and apply final hygiene.
 
@@ -3582,11 +3581,20 @@ def materialize_composable(
         trust_names=explicit_keep_names,
         synthetic_bindings=pyimport_synthetic_bindings,
     )
+    if _capture is not None:
+        _capture.observe(tree, analysis)
+        # Run the same structural passes over a private copy of the input.
+        # The consumer can replay the decisions without taking names from
+        # an already renamed executable tree.
+        template = _capture.template
+        imports = collect_managed_imports(recognize_markers(template))
+        _realize_insertions(template)
+        insert_managed_imports(template, imports)
+        _strip_residual_markers(template, comment_policy=comment_policy)
+        _strip_keep_identifier_suffix(template)
     rename_scope_collisions(analysis)
     payload_local_directives = collect_payload_local_directives(tree)
-    _realize_expression_insert_wrappers(tree)
-    _flatten_block_inserts(tree)
-    _realize_elif_insert_wrappers(tree)
+    _realize_insertions(tree)
     insert_managed_imports(tree, managed_imports)
 
     pre_strip_markers = (
@@ -3643,6 +3651,12 @@ def emit_commented_composable(composable: BasicComposable) -> str:
         comment_policy=_COMMENTED_SOURCE_POLICY,
     )
     return _emit_commented_tree(materialized.tree)
+
+
+def _realize_insertions(tree: ast.Module) -> None:
+    _realize_expression_insert_wrappers(tree)
+    _flatten_block_inserts(tree)
+    _realize_elif_insert_wrappers(tree)
 
 
 @counted_perf_call("to_executable_ast")
@@ -5136,7 +5150,7 @@ def _resolve_boundary_imports(
     scope_bodies: list[list[ast.stmt]] = [tree.body] if isinstance(tree, ast.Module) else []
     scope_bodies.extend(shell_node.body for shell_node in _find_astichi_shell_nodes(tree))
     for scope_body in scope_bodies:
-        declared_imports = _declared_imports_at_scope_top(scope_body)
+        declared_imports = _declared_imports_in_body(scope_body)
         local_map = {
             name: bindings[name]
             for name in declared_imports
@@ -5144,12 +5158,7 @@ def _resolve_boundary_imports(
         }
         if not local_map:
             continue
-        for statement in scope_body:
-            info = boundary_import_statement(statement)
-            if info is not None and info[0] in local_map:
-                _rewrite_boundary_import_name(statement, local_map[info[0]])
-                continue
-            _BoundaryImportRenamer(local_map).visit(statement)
+        _rewrite_identifiers_in_body(scope_body, local_map)
     for expr_insert in _find_expression_insert_payload_nodes(tree):
         payload_call = expr_insert.args[1]
         assert isinstance(payload_call, ast.Call)
@@ -5209,14 +5218,40 @@ def _find_expression_insert_payload_nodes(tree: ast.AST) -> list[ast.Call]:
     return nodes
 
 
-def _declared_imports_at_scope_top(body: list[ast.stmt]) -> frozenset[str]:
-    names: set[str] = set()
+class _DefinitionImports(_SkipInsertShellVisitorWithClassMixin, ast.NodeVisitor):
+    """Find ordinary definitions within one insertion, stopping at child shells."""
+
+    def __init__(self) -> None:
+        self.names: set[str] = set()
+
+    def _visit_non_shell_node(
+        self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
+    ) -> None:
+        if is_astichi_insert_shell(node):
+            return
+        if isinstance(node, ast.FunctionDef) and node.name in {"astichi_elif", "astichi_params"}:
+            # Carrier functions are unpacked into an existing scope.
+            return
+        for stmt in node.body:
+            info = boundary_import_statement(stmt)
+            if info is not None and not (
+                isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and boundary_outer_bind_enabled(info[1])
+            ):
+                self.names.add(info[0])
+        self.generic_visit(node)
+
+
+def _declared_imports_in_body(body: list[ast.stmt]) -> frozenset[str]:
+    collector = _DefinitionImports()
     for statement in body:
         info = boundary_import_statement(statement)
-        if info is None:
-            break
-        names.add(info[0])
-    return frozenset(names)
+        if info is not None:
+            collector.names.add(info[0])
+        collector.visit(statement)
+    return frozenset(collector.names)
+
+
 def _rewrite_boundary_import_name(stmt: ast.stmt, new_name: str) -> None:
     info = boundary_import_statement(stmt)
     assert info is not None, "caller must pre-check the statement"
@@ -5241,6 +5276,15 @@ class _BoundaryImportRenamer(
 
     def __init__(self, rename_map: dict[str, str]) -> None:
         self._rename_map = rename_map
+
+    def visit_Expr(self, node: ast.Expr) -> ast.AST:
+        # Look up the authored name once. Visiting the argument first
+        # loses the explicit marker and can apply a second substitution.
+        info = boundary_import_statement(node)
+        if info is not None and info[0] in self._rename_map:
+            _rewrite_boundary_import_name(node, self._rename_map[info[0]])
+            return node
+        return self.generic_visit(node)
 
     def visit_Call(self, node: ast.Call) -> ast.AST:
         self.generic_visit(node)

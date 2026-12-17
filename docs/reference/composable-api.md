@@ -14,6 +14,8 @@ class Composable(ABC):
     @abstractmethod
     def emit_commented(self) -> str: ...
 
+    def binding_snapshot(self) -> BindingSnapshot: ...
+
     @abstractmethod
     def materialize(self) -> Composable: ...
 
@@ -53,6 +55,12 @@ enough to render them as real Python `#` comments. The returned source has no
 provenance tail and is intended as final inspectable output, not as a
 marker-preserving round-trip surface. See [marker-comment.md](marker-comment.md)
 for placeholder and indentation rules.
+
+## `binding_snapshot() -> BindingSnapshot`
+
+Use the [binding snapshot](materialize-and-emit.md#inspect-binding-decisions)
+to inspect a complete composition before materialization. This optional
+method raises `NotImplementedError` on implementations without this capability.
 
 ## `materialize() -> Composable`
 
