@@ -26,7 +26,8 @@ These remain proposals, not current behavior:
   [implementation plan](proposals/AstichiLeanImplementationPlan.md) passed
   [review for a proposed experiment](proposals/AstichiLeanDesign-ReviewCheckpoint.md).
   The [open-fragment implementation](experiments/astichi-lean/OpenFragments.md)
-  checks the original requirements against the working subset.
+  passed [implementation review](proposals/AstichiLeanImplementation-ReviewCheckpoint.md)
+  for the restricted experiment.
   The [guard experiment](experiments/astichi-lean/README.md) records proof scope,
   reproducible checks and outstanding limitations.
   See the separate [fallback metadata finding](proposals/AstichiLeanFindings.md).
