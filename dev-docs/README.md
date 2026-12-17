@@ -19,6 +19,8 @@ snapshots does not create a new performance result or certify an unfinished gate
 
 These remain proposals, not current behavior:
 
+- [Astichi Lean requirements](proposals/AstichiLeanRequirements.md) — discussion
+  draft for proving properties of open composables and their composition.
 - [Python 3.11 compatibility plan](proposals/Python311CompatibilityPlan.md) and
   [short design](proposals/Python311CompatibilityDesign.md): scope narrowed by
   the user on 2026-10-14 to same-version provenance and explicit 3.11 skips for
