@@ -79,9 +79,12 @@ declaration fixture. Make the lookup contract explicit.
 **Exit check.** For any inactive owner and any activity in other groups,
 prove the expected error, preservation of both slots and absence of entry.
 Include an equal proposed value. For an active owner with all checks passed,
-prove entry with the post-lookup state. Test an always-rejecting guard and a
-continuation that enters and then raises without changing the field. The
-latter must fail the no-entry claim even though its final state looks correct.
+prove entry with the post-lookup state. An always-rejecting guard must fail
+that active case. For the inactive case, deliberately bypass the guard and
+enter a continuation that immediately raises the expected error without
+changing either slot. Compare with the intact guard on the same input.
+Both runs must agree on the error and field values. Only the bypassed run
+must record entry and therefore fail the no-entry claim.
 
 **Reuse check.** Apply the same theorem to an empty continuation, an equality
 shortcut and a nested update. Prove the conditional substitution rule without
@@ -120,8 +123,11 @@ lemma. Do not infer correctness of the materialiser from trace agreement.
 
 ## 5. Decide whether to extend to YIDL
 
-**First milestone report.** Record the four [verification outcomes](AstichiLeanRequirements.md#verification-outcomes)
-per obligation, scope and source site. Include unresolved premises, the
+**First milestone report.** Assign exactly one of the four
+[verification outcomes](AstichiLeanRequirements.md#verification-outcomes)
+to each obligation at a given scope and source site. Check that a proven
+model theorem and an unsupported Python correspondence obligation appear
+as two separate records. Include unresolved premises, the
 smallest failing insertion path and independent witnesses. Classify the
 strongest established claim as a model law, template rule, output result or
 generator theorem. Show which proofs were reused unchanged. Compare authored

@@ -23,7 +23,8 @@ These remain proposals, not current behavior:
   The [requirements](proposals/AstichiLeanRequirements.md) passed
   [review for planning](proposals/AstichiLeanRequirements-ReviewCheckpoint.md).
   The [design](proposals/AstichiLeanDesign.md) and
-  [implementation plan](proposals/AstichiLeanImplementationPlan.md) are proposals.
+  [implementation plan](proposals/AstichiLeanImplementationPlan.md) passed
+  [review for a proposed experiment](proposals/AstichiLeanDesign-ReviewCheckpoint.md).
   See the separate [fallback metadata finding](proposals/AstichiLeanFindings.md).
 - [Python 3.11 compatibility plan](proposals/Python311CompatibilityPlan.md) and
   [short design](proposals/Python311CompatibilityDesign.md): scope narrowed by
