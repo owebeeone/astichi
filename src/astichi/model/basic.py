@@ -404,11 +404,36 @@ class BasicComposable(Composable):
             existing[key] = value
 
         merged = tuple(sorted(existing.items()))
-        native = _try_native_bind_identifier(self, resolved, merged)
+        previous = dict(self.arg_bindings)
+        resolved = {k: v for k, v in resolved.items() if k not in previous}
+        if not resolved:
+            return self
+        # A previous eager rewrite may have collapsed an authored input and
+        # an emitted output to the same spelling. They cannot safely be
+        # separated by applying another boundary rewrite to the merged tree.
+        collisions = resolved.keys() & previous.values()
+        if collisions and any(
+            port.name in collisions and port.is_identifier_demand()
+            and port.sources != frozenset({"arg"})
+            for port in _binding_demand_ports(self)
+        ):
+            raise ValueError(
+                f"ambiguous sequential binding for {sorted(collisions)!r}: "
+                "supply overlapping identifiers in one bind_identifier call"
+            )
+        from astichi.observation import current_observation
+
+        observation = current_observation()
+        # Native overlays are sequential. For a swap or chain, use the
+        # shared simultaneous rewrite on the original lowered tree.
+        overlapping = any(k != v and v in resolved for k, v in resolved.items())
+        native = None if overlapping else _try_native_bind_identifier(self, resolved, merged)
         if native is not None:
+            if observation is not None:
+                observation.bound(self, native, resolved)
             return native
 
-        rebound_tree = clone_ast(self.tree)
+        rebound_tree = clone_ast(self._tree_for_emit_or_materialize())
         from astichi.materialize.api import (
             _resolve_arg_identifiers,
             _resolve_boundary_imports,
@@ -423,16 +448,20 @@ class BasicComposable(Composable):
         # `astichi_funcargs(field__astichi_arg__=...)` payload for
         # distinct fields collided on `field__astichi_arg__` in the
         # duplicate-keyword check before resolution was consulted).
-        _resolve_arg_identifiers(rebound_tree, resolved)
+        # An emitted suffix target may itself be an import source.
         _resolve_boundary_imports(rebound_tree, resolved)
         _resolve_boundary_passes(rebound_tree, resolved)
-        return _rebuild_composable(
+        _resolve_arg_identifiers(rebound_tree, resolved)
+        result = _rebuild_composable(
             tree=rebound_tree,
             origin=self.origin,
             bound_externals=self.bound_externals,
             arg_bindings=merged,
             keep_names=self.keep_names,
         )
+        if observation is not None:
+            observation.bound(self, result, resolved)
+        return result
 
 
 def _basic_composable_tree(self: BasicComposable) -> ast.Module:

@@ -190,6 +190,8 @@ class ScopeAnalysis:
     # ``assign_scope_identity`` so ``rename_scope_collisions`` can
     # short-circuit those names without a second arg-plumbing.
     trust_names: frozenset[str] = frozenset()
+    # A read of an explicit import has priority over incidental free names.
+    reserved: frozenset[tuple[str, int, ScopeId]] = frozenset()
 
 
 def analyze_names(
@@ -405,6 +407,7 @@ def assign_scope_identity(
     return ScopeAnalysis(
         occurrences=tuple(visitor.occurrences),
         trust_names=effective_trust_names,
+        reserved=frozenset(visitor.reserved),
     )
 
 
@@ -421,11 +424,14 @@ def rename_scope_collisions(scope_analysis: ScopeAnalysis) -> None:
     same literal name, without any scope-threading indirection.
 
     For names *not* in ``trust_names`` the pre-6c rule applies: the
-    first scope with a preserved occurrence (or the earliest scope if
-    none is preserved) wins; every other scope is renamed with a
+    used definition imports come first, then the first preserved
+    occurrence, then the earliest scope. Other scopes are renamed with a
     ``__astichi_scoped_N`` suffix.
     """
     grouped: dict[tuple[str, int], list[LexicalOccurrence]] = {}
+    reservations: dict[tuple[str, int], set[int]] = {}
+    for name, domain, owner in scope_analysis.reserved:
+        reservations.setdefault((name, domain), set()).add(owner.serial)
     for occurrence in scope_analysis.occurrences:
         grouped.setdefault(
             (occurrence.raw_name, occurrence.collision_domain), []
@@ -437,7 +443,8 @@ def rename_scope_collisions(scope_analysis: ScopeAnalysis) -> None:
         by_scope: dict[int, list[LexicalOccurrence]] = {}
         for occurrence in occurrences:
             by_scope.setdefault(occurrence.scope_id.serial, []).append(occurrence)
-        if len(by_scope) <= 1:
+        reserved = reservations.get((raw_name, domain), set())
+        if len(by_scope) <= 1 and not reserved:
             continue
         ordered_scopes = sorted(
             by_scope.items(),
@@ -453,7 +460,9 @@ def rename_scope_collisions(scope_analysis: ScopeAnalysis) -> None:
         }
         is_trusted = raw_name in scope_analysis.trust_names
         if is_trusted:
-            kept_scopes = preserved_scopes
+            kept_scopes = preserved_scopes | reserved
+        elif reserved:
+            kept_scopes = reserved
         else:
             first_preserved = next(
                 (
@@ -922,6 +931,8 @@ class _ScopeIdentityVisitor(ast.NodeVisitor):
         # reuse one ancestor-resolution result.
         self.import_origin_scope_cache: dict[tuple[int, ScopeId, str], ScopeId] = {}
         self.function_imports: dict[tuple[int, str], ScopeId] = {}
+        self.reserved: set[tuple[str, int, ScopeId]] = set()
+        self.function_locals: dict[int, frozenset[str]] = {}
         self.python_bindings = _ScopeBindingCollector().bindings_by_scope
         self.python_scope_bindings: dict[int, frozenset[str]] = {}
         self.python_scope_stack: list[frozenset[str]] = []
@@ -995,11 +1006,10 @@ class _ScopeIdentityVisitor(ast.NodeVisitor):
             else:
                 role = INTERNAL_LEXICAL_ROLE
                 scope_id = self._import_origin_scope(node.id)
-                if (
-                    isinstance(node.ctx, ast.Load)
-                    and self.function_imports.get((collision_domain, node.id)) == scope_id
-                ):
-                    role = PRESERVED_LEXICAL_ROLE
+                if node.id in self._current_python_parameters():
+                    scope_id = self._current_python_scope_owner()
+                if isinstance(node.ctx, ast.Load):
+                    self._reserve_import(node.id, scope_id)
         elif isinstance(node.ctx, ast.Load):
             synthetic_scope = self._current_synthetic_binding_scope(node.id)
             if (
@@ -1049,26 +1059,24 @@ class _ScopeIdentityVisitor(ast.NodeVisitor):
             )
         )
 
+    def _reserve_import(self, name: str, owner: ScopeId | None) -> None:
+        # Free reads in a nested function must protect the binding against
+        # capture in the declaring function as well. Stop at a local shadow.
+        for domain in reversed(self.collision_domain_stack):
+            declared = self.function_imports.get((domain, name))
+            if declared is not None:
+                if owner is None or owner == declared or declared == self._current_scope():
+                    self.reserved.add((name, domain, declared))
+                return
+            if name in self.function_locals.get(domain, ()):
+                return
+
     def visit_Call(self, node: ast.Call) -> None:
         # The marker's argument normally disappears during stripping.
         # Count a pass through an explicit function import as a real read,
         # including when it is the only read in the function.
         if is_call_to_marker(node, PASS) and node.args and isinstance(node.args[0], ast.Name):
-            target = node.args[0]
-            domain = self._current_collision_domain()
-            owner = self.function_imports.get((domain, target.id))
-            if owner is not None:
-                self.occurrences.append(
-                    LexicalOccurrence(
-                        raw_name=target.id,
-                        scope_id=owner,
-                        collision_domain=domain,
-                        role=PRESERVED_LEXICAL_ROLE,
-                        binding_kind=REFERENCE_OCCURRENCE,
-                        ordinal=next(self.ordinal_counter),
-                        node=target,
-                    )
-                )
+            self._reserve_import(node.args[0].id, None)
         for binding in self.synthetic_bindings_by_declaration_id.get(id(node), ()):
             scope_id = self._synthetic_binding_scope(binding)
             self.astichi_scope_synthetic_bindings_stack[-1][binding.raw_name] = (
@@ -1127,11 +1135,19 @@ class _ScopeIdentityVisitor(ast.NodeVisitor):
         pushed_fresh = self._push_fresh_scope_if_needed(node)
         self.python_scope_owner_stack.append(self._current_scope())
         pushed_collision_domain = self._push_function_collision_domain_if_needed(node)
+        is_class = isinstance(node, ast.ClassDef) and not pushed_fresh
+        previous = self.function_imports
         try:
             if pushed_collision_domain:
-                self._record_function_imports(node)
+                self.function_locals[self._current_collision_domain()] = bindings
+            if is_class:
+                self.function_imports = previous.copy()
+            if pushed_collision_domain or is_class:
+                self._record_definition_imports(node)
             self.generic_visit(node)
         finally:
+            if is_class:
+                self.function_imports = previous
             if pushed_collision_domain:
                 self.collision_domain_stack.pop()
             if pushed_fresh:
@@ -1144,8 +1160,10 @@ class _ScopeIdentityVisitor(ast.NodeVisitor):
             self.python_parameter_stack.pop()
             self.python_scope_owner_stack.pop()
 
-    def _record_function_imports(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
-        """Pin reads of resolved imports in this function's domain only."""
+    def _record_definition_imports(
+        self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
+    ) -> None:
+        """Class bodies share the surrounding domain and its import origin."""
         for statement in node.body:
             if not isinstance(statement, ast.Expr):
                 continue
@@ -1159,7 +1177,9 @@ class _ScopeIdentityVisitor(ast.NodeVisitor):
             ):
                 continue
             self.function_imports[self._current_collision_domain(), call.args[0].id] = (
-                self._current_scope()
+                self._import_origin_scope(call.args[0].id)
+                if isinstance(node, ast.ClassDef)
+                else self._current_scope()
             )
 
     def generic_visit(self, node: ast.AST) -> None:

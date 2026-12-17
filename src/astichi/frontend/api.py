@@ -242,7 +242,8 @@ def compile(
         demand_ports=demand_ports,
         supply_ports=supply_ports,
         inventory=inventory,
-        arg_bindings=validated_arg_bindings,
+        # Only bind_identifier records completed substitutions.
+        arg_bindings=(),
         keep_names=validated_keep_names,
         _lower_template=lower_template,
     )

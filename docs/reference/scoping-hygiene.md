@@ -166,6 +166,15 @@ Resolve demands with:
 - `builder.Target.hole.add.Name(arg_names={"slot": "target"})`
 - `builder.assign...`
 
+Supply overlapping names in one operation. For example,
+`piece.bind_identifier(x="y", y="x")` swaps the original operands once.
+Materialization and recompilation of the emitted source preserve that
+ordering. Repeating an identical binding on the same piece is idempotent.
+After `x="y"` separate boundary inputs may both be spelled `y`. A later
+attempt to redirect this ambiguous spelling on the same piece raises
+`ValueError`. An enclosing piece can still redirect a child's explicit
+input when the child is inserted.
+
 Pin names with:
 
 - `compile(..., keep_names={...})`

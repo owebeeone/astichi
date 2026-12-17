@@ -12,6 +12,35 @@ from astichi.lowering import MARKERS_BY_NAME
 from astichi.model.ports import IDENTIFIER
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        "return astichi_pass(x), astichi_pass(y)",
+        "return astichi_pass(x__astichi_arg__), astichi_pass(y__astichi_arg__)",
+        "astichi_import(x)\nreturn x, astichi_pass(y)",
+        "astichi_import(x)\nreturn x, y__astichi_arg__",
+        "astichi_import(x)\nastichi_import(y)\nreturn x, y",
+    ],
+)
+def test_identifier_swap_applies_once(body: str) -> None:
+    source = "def fn():\n " + body.replace("\n", "\n ")
+    mapping = {"x": "y", "y": "x"}
+    piece = astichi.compile(source, arg_names=mapping)
+    assert piece.bind_identifier(mapping) is piece
+    for candidate in (piece, astichi.compile(piece.emit(provenance=False))):
+        namespace = {"x": 11, "y": 22}
+        exec(compile(candidate.to_executable_ast(), "<test>", "exec"), namespace)
+        assert namespace["fn"]() == (22, 11)
+
+
+def test_later_boundary_bind_cannot_capture_an_earlier_output() -> None:
+    piece = astichi.compile("return astichi_pass(x), astichi_pass(y)")
+    with pytest.raises(ValueError, match="one bind_identifier call"):
+        piece.bind_identifier(x="y").bind_identifier(y="z")
+    result = piece.bind_identifier(x="y", y="z")
+    assert ast.unparse(result.to_executable_ast()) == "return (y, z)"
+
+
 @pytest.mark.parametrize("result", ["x", "renamed", "observed"])
 @pytest.mark.parametrize("shared", [False, True])
 def test_function_import_reserves_the_alias(result: str, shared: bool) -> None:

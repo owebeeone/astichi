@@ -12,6 +12,7 @@ from astichi.path_resolution import extract_block_insert_shell
 
 if TYPE_CHECKING:
     from astichi.hygiene import ScopeAnalysis
+    from astichi.model.basic import BasicComposable
 
 type TreePath = tuple[str | int, ...]
 
@@ -80,6 +81,21 @@ class BindingCapture:
         self._blocks: dict[ast.stmt, tuple[BlockInsertion, ...]] = {}
         self._count = 0
 
+    def start(self, piece: BasicComposable, tree: ast.Module) -> None:
+        """Optional hook before pending substitutions."""
+
+    def resolving(self, tree: ast.Module) -> None:
+        """Start a pending batch."""
+
+    def resolved(self, tree: ast.Module, names: dict[str, str]) -> None:
+        """End a pending batch."""
+
+    def prepare(self) -> None:
+        """Optional hook on the normalized, unrenamed template."""
+
+    def renamed(self) -> None:
+        """Optional hook before insertions are flattened."""
+
     def observe(self, tree: ast.Module, analysis: ScopeAnalysis) -> None:
         self.template = clone_ast(tree)
         self._lexical = {item.node: item for item in analysis.occurrences}
@@ -98,9 +114,19 @@ class BindingCapture:
     def finish(self, tree: ast.Module) -> BindingSnapshot:
         decisions = []
         statements = []
+        ancestry: dict[TreePath, tuple[BlockInsertion, ...]] = {(): ()}
         for path, node in _walk(tree):
             if isinstance(node, ast.stmt):
-                statements.append(StatementPlacement(path, self._blocks.get(node, ())))
+                # Marker stripping can synthesize a pass for an empty suite.
+                # Its closest surviving parent owns the resulting statement.
+                route = self._blocks.get(node)
+                if route is None:
+                    parent = path[:-1]
+                    while parent not in ancestry:
+                        parent = parent[:-1]
+                    route = ancestry[parent]
+                ancestry[path] = route
+                statements.append(StatementPlacement(path, route))
             if not isinstance(node, (ast.Name, ast.arg)):
                 continue
             origin = self._lexical.get(node)

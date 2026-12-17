@@ -806,7 +806,7 @@ def _rewrite_identifier_demands_in_body(
         if name in bindings
     }
     arg_resolver = _ShellArgIdentifierResolver(bindings)
-    import_resolver = _BoundaryImportRenamer(import_bindings)
+    import_resolver = _BoundaryImportRenamer(import_bindings, wire_payload=True)
     pass_resolver = _BoundaryPassRenamer(bindings)
     rewritten_body: list[ast.stmt] = []
     for statement in body:
@@ -1099,6 +1099,9 @@ def build_merge(
         )
 
     resolved_graph = _resolve_build_graph(graph)
+    from astichi.observation import current_observation
+
+    observation = current_observation()
     edges = resolved_graph.edges
     has_indexed_edges = any(e.target.path for e in edges)
     if unroll is False and has_indexed_edges:
@@ -1142,6 +1145,10 @@ def build_merge(
             )
             if resolved is not None:
                 tree = resolved
+        if observation is not None:
+            if do_unroll or resolved_graph.assigns or resolved_graph.identifier_bindings:
+                raise ValueError("observation does not yet cover unrolling or supplier wiring")
+            observation.attach(source_composable, tree)
         if do_unroll:
             tree = unroll_tree(tree)
         # Re-derive ports from the current tree so anchor-preserved
@@ -1152,6 +1159,8 @@ def build_merge(
             inventory=None if do_unroll else source_composable.inventory,
         )
         trees[record.name] = tree
+        if observation is not None:
+            observation.remember(composable, tree, detach=False)
         instance_records[record.name] = InstanceRecord(
             name=record.name,
             composable=composable,
@@ -1264,6 +1273,20 @@ def build_merge(
                 raw_target_name = edge.target.target_name
                 source_port = _lookup_supply_port(source_piece, raw_target_name)
                 source_tree = source_piece.tree
+                if observation is not None and source_piece is not source_record.composable:
+                    source_tree = clone_ast(source_piece._tree_for_emit_or_materialize())
+                    observation.attach(source_piece, source_tree)
+                # Binding a parent can redirect a previously resolved child
+                # input. Apply that distinct operation at this edge, before
+                # flattening loses which piece supplied each binding.
+                parent_names = dict(target_record.composable.arg_bindings)
+                if parent_names and _has_forwarded_boundary(source_tree, parent_names):
+                    before = source_tree
+                    source_tree = clone_ast(before)
+                    _resolve_boundary_imports(source_tree, parent_names)
+                    _resolve_boundary_passes(source_tree, parent_names)
+                    if observation is not None:
+                        observation.pending(before, source_tree, parent_names, forwarded=True)
                 source_effective_body = _effective_root_body(source_tree.body)
                 source_is_param_payload = has_params_payload(source_effective_body)
                 implicit_expr_supply = (
@@ -1529,7 +1552,7 @@ def build_merge(
         supply_ports=supply_ports,
     )
 
-    return BasicComposable(
+    result = BasicComposable(
         tree=merged_tree,
         origin=origin,
         markers=markers,
@@ -1540,6 +1563,9 @@ def build_merge(
         arg_bindings=tuple(sorted(merged_arg_binding_pairs)),
         keep_names=frozenset(merged_keep_names),
     )
+    if observation is not None:
+        observation.remember(result, merged_tree, detach=True)
+    return result
 
 
 def _build_graph_inventory(
@@ -3343,6 +3369,8 @@ def materialize_composable(
 
     arg_bindings = dict(composable.arg_bindings)
     tree = clone_ast(composable._tree_for_emit_or_materialize())
+    if _capture is not None:
+        _capture.start(composable, tree)
     _normalize_defaulted_block_holes(tree)
     gate_markers = recognize_markers(tree)
     gate_provisional = BasicComposable(
@@ -3485,6 +3513,8 @@ def materialize_composable(
     # gate already rejected unresolved ones). Resolved targets are then
     # pinned through hygiene so later passes do not rename them.
     if arg_bindings:
+        if _capture is not None:
+            _capture.resolving(tree)
         _resolve_arg_identifiers(tree, arg_bindings)
         # Issue 006 6c: the same `arg_bindings` map is consulted to
         # rename `astichi_import(x)` declarations and their body
@@ -3492,8 +3522,10 @@ def materialize_composable(
         # that do not match an import site are a no-op here (they may
         # still have matched `__astichi_arg__` above, or they may
         # surface as a validation error at compile-time).
-        _resolve_boundary_imports(tree, arg_bindings)
-        _resolve_boundary_passes(tree, arg_bindings)
+        _resolve_boundary_imports(tree, arg_bindings, pending_only=True)
+        _resolve_boundary_passes(tree, arg_bindings, pending_only=True)
+        if _capture is not None:
+            _capture.resolved(tree, arg_bindings)
     _realize_param_insert_wrappers(tree)
     _remove_optional_annotation_holes(tree)
     unresolved_boundaries = _find_unresolved_boundary_demands(tree)
@@ -3592,7 +3624,10 @@ def materialize_composable(
         insert_managed_imports(template, imports)
         _strip_residual_markers(template, comment_policy=comment_policy)
         _strip_keep_identifier_suffix(template)
+        _capture.prepare()
     rename_scope_collisions(analysis)
+    if _capture is not None:
+        _capture.renamed()
     payload_local_directives = collect_payload_local_directives(tree)
     _realize_insertions(tree)
     insert_managed_imports(tree, managed_imports)
@@ -3617,6 +3652,9 @@ def materialize_composable(
     comment_policy.after_residual_strip(tree)
     _strip_keep_identifier_suffix(tree)
     _assert_no_arg_suffix_remains(tree)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.arguments):
+            _validate_unique_parameter_names(node)
 
     markers = recognize_markers(tree)
     if has_pyimport_marker(markers):
@@ -5080,6 +5118,20 @@ class _ArgIdentifierResolver(ast.NodeTransformer):
     def _resolve_dotted(self, name: str) -> str:
         return ".".join(self._resolve(segment) for segment in name.split("."))
 
+    def visit_Call(self, node: ast.Call) -> ast.AST:
+        # A suffixed operand can become a different key of the same batch.
+        # Preserve its completed status across the later boundary pass.
+        if (
+            (is_call_to_marker(node, PASS) or is_call_to_marker(node, IMPORT))
+            and len(node.args) == 1
+            and isinstance(node.args[0], ast.Name)
+        ):
+            old = node.args[0].id
+            new = self._resolve(old)
+            if new != old and new in self._bindings:
+                set_boundary_explicit_bind_state(node)
+        return self.generic_visit(node)
+
     def visit_FunctionDef(self, node: ast.FunctionDef) -> ast.AST:
         node.name = self._resolve(node.name)
         return self.generic_visit(node)
@@ -5126,7 +5178,7 @@ class _ArgIdentifierResolver(ast.NodeTransformer):
 
 
 def _resolve_boundary_imports(
-    tree: ast.AST, bindings: dict[str, str]
+    tree: ast.AST, bindings: dict[str, str], *, pending_only: bool = False
 ) -> None:
     """Rename ``astichi_import``-declared names per explicit user bindings.
 
@@ -5150,7 +5202,7 @@ def _resolve_boundary_imports(
     scope_bodies: list[list[ast.stmt]] = [tree.body] if isinstance(tree, ast.Module) else []
     scope_bodies.extend(shell_node.body for shell_node in _find_astichi_shell_nodes(tree))
     for scope_body in scope_bodies:
-        declared_imports = _declared_imports_in_body(scope_body)
+        declared_imports = _declared_imports_in_body(scope_body, pending_only=pending_only)
         local_map = {
             name: bindings[name]
             for name in declared_imports
@@ -5166,6 +5218,7 @@ def _resolve_boundary_imports(
             directive.args[0].id
             for directive in direct_funcargs_directive_calls(payload_call)
             if call_name(directive) == IMPORT.source_name
+            and not (pending_only and boundary_explicit_bind_enabled(directive))
             and directive.args
             and isinstance(directive.args[0], ast.Name)
         }
@@ -5179,8 +5232,22 @@ def _resolve_boundary_imports(
         _BoundaryImportRenamer(local_map).visit(payload_call)
 
 
+def _has_forwarded_boundary(tree: ast.Module, bindings: dict[str, str]) -> bool:
+    return any(
+        isinstance(node, ast.Call)
+        and (
+            is_call_to_marker(node, PASS)
+            or (is_call_to_marker(node, IMPORT) and boundary_explicit_bind_enabled(node))
+        )
+        and node.args
+        and isinstance(node.args[0], ast.Name)
+        and node.args[0].id in bindings
+        for node in ast.walk(tree)
+    )
+
+
 def _resolve_boundary_passes(
-    tree: ast.AST, bindings: dict[str, str]
+    tree: ast.AST, bindings: dict[str, str], *, pending_only: bool = False
 ) -> None:
     """Rename ``astichi_pass(name)`` arguments per explicit user bindings.
 
@@ -5192,7 +5259,7 @@ def _resolve_boundary_passes(
     """
     if not bindings:
         return
-    _BoundaryPassRenamer(bindings).visit(tree)
+    _BoundaryPassRenamer(bindings, pending_only=pending_only).visit(tree)
 
 
 def _find_astichi_shell_nodes(
@@ -5221,8 +5288,20 @@ def _find_expression_insert_payload_nodes(tree: ast.AST) -> list[ast.Call]:
 class _DefinitionImports(_SkipInsertShellVisitorWithClassMixin, ast.NodeVisitor):
     """Find ordinary definitions within one insertion, stopping at child shells."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, pending_only: bool) -> None:
         self.names: set[str] = set()
+        self.pending_only = pending_only
+
+    def include(self, statement: ast.stmt, *, function: bool = False) -> None:
+        info = boundary_import_statement(statement)
+        if info is None:
+            return
+        name, call = info
+        if self.pending_only and boundary_explicit_bind_enabled(call):
+            return
+        if function and boundary_outer_bind_enabled(call):
+            return
+        self.names.add(name)
 
     def _visit_non_shell_node(
         self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
@@ -5233,21 +5312,16 @@ class _DefinitionImports(_SkipInsertShellVisitorWithClassMixin, ast.NodeVisitor)
             # Carrier functions are unpacked into an existing scope.
             return
         for stmt in node.body:
-            info = boundary_import_statement(stmt)
-            if info is not None and not (
-                isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-                and boundary_outer_bind_enabled(info[1])
-            ):
-                self.names.add(info[0])
+            self.include(stmt, function=not isinstance(node, ast.ClassDef))
         self.generic_visit(node)
 
 
-def _declared_imports_in_body(body: list[ast.stmt]) -> frozenset[str]:
-    collector = _DefinitionImports()
+def _declared_imports_in_body(
+    body: list[ast.stmt], *, pending_only: bool = False
+) -> frozenset[str]:
+    collector = _DefinitionImports(pending_only=pending_only)
     for statement in body:
-        info = boundary_import_statement(statement)
-        if info is not None:
-            collector.names.add(info[0])
+        collector.include(statement)
         collector.visit(statement)
     return frozenset(collector.names)
 
@@ -5274,8 +5348,9 @@ class _BoundaryImportRenamer(
     short-circuits at nested shell roots to avoid double-rewriting.
     """
 
-    def __init__(self, rename_map: dict[str, str]) -> None:
+    def __init__(self, rename_map: dict[str, str], *, wire_payload: bool = False) -> None:
         self._rename_map = rename_map
+        self._wire_payload = wire_payload
 
     def visit_Expr(self, node: ast.Expr) -> ast.AST:
         # Look up the authored name once. Visiting the argument first
@@ -5287,16 +5362,21 @@ class _BoundaryImportRenamer(
         return self.generic_visit(node)
 
     def visit_Call(self, node: ast.Call) -> ast.AST:
-        self.generic_visit(node)
-        if not is_call_to_marker(node, IMPORT):
+        # Pass operands have their own resolver. Inspect import directives
+        # before visiting the target so each occurrence is substituted once.
+        if is_call_to_marker(node, PASS):
             return node
+        if not is_call_to_marker(node, IMPORT):
+            return self.generic_visit(node)
         if len(node.args) != 1 or not isinstance(node.args[0], ast.Name):
             return node
         replacement = self._rename_map.get(node.args[0].id)
         if replacement is None:
             return node
+        # An assigned funcargs directive remains a supplier reference.
+        if not self._wire_payload or node.args[0].id == replacement:
+            set_boundary_explicit_bind_state(node)
         node.args[0].id = replacement
-        set_boundary_explicit_bind_state(node)
         return node
 
     def visit_Name(self, node: ast.Name) -> ast.AST:
@@ -5313,12 +5393,17 @@ class _BoundaryImportRenamer(
 
 
 class _BoundaryPassRenamer(ast.NodeTransformer):
-    def __init__(self, rename_map: dict[str, str]) -> None:
+    def __init__(self, rename_map: dict[str, str], *, pending_only: bool = False) -> None:
         self._rename_map = rename_map
+        self._pending_only = pending_only
 
     def visit_Call(self, node: ast.Call) -> ast.AST:
         self.generic_visit(node)
         if not is_call_to_marker(node, PASS):
+            return node
+        # Retained arg_bindings also describe already applied operations.
+        # A resolved operand can itself spell another source in the batch.
+        if self._pending_only and boundary_explicit_bind_enabled(node):
             return node
         if len(node.args) != 1:
             return node
@@ -5331,6 +5416,8 @@ class _BoundaryPassRenamer(ast.NodeTransformer):
         target.id = replacement
         set_boundary_explicit_bind_state(node)
         return node
+
+
 def _assert_no_arg_suffix_remains(tree: ast.AST) -> None:
     """Sanity check that the arg-resolver + gate cover every occurrence.
 

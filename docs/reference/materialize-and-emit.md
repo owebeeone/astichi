@@ -1,5 +1,50 @@
 # Materialize and emit
 
+## Observe composition
+
+Start a fresh `astichi.observe(consumer)` context **before** the first
+`bind_identifier` or `compile(..., arg_names=...)` call. Supply a consumer
+implementing the structural [Observer protocol](../../src/astichi/observation.py).
+The consumer can be independent of any proof tool.
+
+```python
+import astichi
+
+def observe_pair(consumer):
+    with astichi.observe(consumer) as run:
+        piece = astichi.compile("return astichi_pass(x), astichi_pass(y)")
+        pair = piece.bind_identifier(x="y", y="x")
+        return run.finish(pair)
+```
+
+The context is local to the current execution context. Unbound templates
+can be shared across builds. Each run accepts one completion. Exiting
+without calling `finish` discards the session. Consumer failures propagate.
+Use a fresh consumer after a failure. Callback trees are detached copies.
+
+| Callback | Evidence available at this point |
+|---|---|
+| `bind_identifiers(batch)` | The input tree and simultaneous substitutions. Each origin is a batch number and input AST path. A new forwarding operation can name its predecessor. |
+| `compose(layout)` | Normalized syntax before hygiene, ordered statement placements and input occurrences with their surviving origins. Reused blocks have distinct insertion numbers. |
+| `rename(decisions)` | The live lexical choices for those occurrences, including their scope, collision domain, ordinal, binding role and emitted spelling where available. |
+| `finish(executable)` | A separate executable for the final comparison. The consumer returns the result to the caller. |
+
+An operation can involve inputs that never reach the selected result.
+Use the surviving placements and links in `compose` to identify them.
+The layout describes block insertions. Expression, signature and clause
+insertions are already realized. This interface does not reconstruct their
+intermediate operations. Session history is local and is never serialized.
+Recompiling emitted code starts a fresh observation of the emitted input.
+Native lowering and Python lowering share materialization. A simultaneous
+swap or chain uses the common tree resolver because native overlays apply
+one name at a time.
+
+Missing history for a bound piece, already lowered assembler output,
+unrolling and explicit builder supplier wiring raise `ValueError`. The
+observer supports changed `ast.Name` and `ast.arg` occurrences. It rejects
+changes to definition names, import strings and keyword labels outside
+that vocabulary. Ordinary builds need no observer or extra package.
+
 ## Inspect binding decisions
 
 Call `binding_snapshot()` on a compiled or built composable **before**

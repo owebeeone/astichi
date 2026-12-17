@@ -13,6 +13,18 @@ work.
 
 ## 1. Current snapshot
 
+- [Composition observation](../docs/reference/materialize-and-emit.md#observe-composition)
+  starts before identifier binding. `astichi.observe(consumer)` reports
+  simultaneous substitutions, the surviving block layout, lexical renames
+  and a detached executable. Origins link repeated insertions and explicit
+  forwarding. A late observer missed the double substitution found in
+  the [pilot](experiments/composition-observer/README.md). Retained names
+  now resolve pending demands only. A parent can redirect a child at the
+  insertion edge. Overlapping maps use one simultaneous rewrite on either
+  lower engine. Send a swap as one batch. See the
+  [requirements and limits](proposals/AstichiCompositionObserverRequirements.md).
+  The earlier independent review remains open.
+
 - A function's explicitly bound import reserves its resolved name in that
   function's hygiene domain. An inserted private writer cannot take the
   name from the import, even when that writer is visited before the first
