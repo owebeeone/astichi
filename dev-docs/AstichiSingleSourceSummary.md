@@ -33,7 +33,16 @@ work.
   selected occurrences linked to their predecessors and suppliers, the
   surviving statement layout, lexical decisions and a detached executable.
   See the [scope and limits](proposals/AstichiCompositionObserverRequirements.md).
-  The current changes await independent review.
+  Observations now distinguish a binding origin from its physical path of
+  insertion serials. Reuse prefixes the path. Optional `insert` and
+  `select_fallback` callbacks expose placement and branch decisions.
+  [Branch selection](../src/astichi/materialize/branches.py) retains each
+  conditional forwarding input until same-suite replacements are known.
+  Losing the last declaration for that request on that owner retracts
+  dependent steps and resumes outer lookup. Cache identity includes this
+  history. Both native and Python operation streams mark selected defaults.
+  See [forwarding regressions](../tests/test_fallback_forwarding.py) and
+  [observer tests](../tests/test_observation.py). Independent review is pending.
 
 - A function's explicitly bound import reserves its resolved name in that
   function's hygiene domain. An inserted private writer cannot take the

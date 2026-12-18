@@ -1032,3 +1032,28 @@ def _index_entry(entries: list[dict[str, object]], key: object) -> dict[str, obj
         if entry["key"] == key:
             return entry
     raise AssertionError(f"missing index key: {key!r}")
+
+
+@pytest.mark.parametrize("filled", [False, True])
+def test_native_default_selection_matches_lower_plan(
+    monkeypatch: pytest.MonkeyPatch, filled: bool,
+) -> None:
+    if load_native_extension(required=False) is None:
+        pytest.skip("native engine extension is not built")
+
+    monkeypatch.setenv("ASTICHI_LOWER_ENGINE", "native")
+    scope = AssemblyScope(astichi.build())
+    scope.add("Root", astichi.compile(
+        "with astichi_hole(a) as astichi_fallback:\n x = 1\n"
+        "with astichi_hole(b) as astichi_fallback:\n y = 2"
+    ))
+    if filled:
+        scope.apply(require_one(scope.find_candidates(
+            as_composable(astichi.compile("pass"), build_name="Replacement"), name="a",
+        )))
+    native = scope.native_lower_materialization_snapshot()
+    python = scope.lower_structural_snapshot(
+        materialization_plan=scope.lower_materialization_plan()
+    )["materialization"]
+    assert native["operation_stream"] == python["operation_stream"]
+    assert native["debug_views"]["fallback_operation_count"] == (1 if filled else 2)

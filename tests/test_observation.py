@@ -247,3 +247,99 @@ def test_unbound_sibling_stays_unbound_on_emission() -> None:
     for piece in (built, astichi.compile(text, source_kind="astichi-emitted")):
         with pytest.raises(ValueError, match="unresolved identifier"):
             piece.to_executable_ast()
+
+
+def test_insertion_identity_survives_nested_reuse_and_one_late_replacement() -> None:
+    class Branches(Recorder):
+        def __init__(self):
+            super().__init__()
+            self.insertions = []
+            self.fallbacks = []
+
+        def insert(self, event):
+            self.insertions.append(event)
+
+        def select_fallback(self, event):
+            self.fallbacks.append(event)
+
+    observer = Branches()
+    with astichi.observe(observer) as session:
+        original = astichi.build()
+        original.add.Host(astichi.compile(
+            "with astichi_hole(load) as astichi_fallback:\n"
+            " temp = astichi_pass(cost)\nastichi_hole(reader)"
+        ).bind_identifier(cost="price"))
+        original.add.Read(astichi.compile("return astichi_pass(cost, outer_bind=True)"))
+        original.Host.reader.add.Read()
+        saved = original.build().bind({})
+        pair = astichi.build()
+        pair.add.Left(saved)
+        pair.add.Right(saved)
+        pair.add.Replace(astichi.compile("pass"))
+        pair.Left.Host.load.add.Replace()
+        wrap = astichi.build()
+        wrap.add.Container(pair.build())
+        piece = wrap.build()
+        session.finish(piece)
+
+    layout = observer.layout
+    assert layout is not None and observer.decisions is not None
+    assert tuple(observer.insertions) == layout.insertions
+    assert tuple(observer.fallbacks) == layout.fallbacks
+    left, right = layout.fallbacks
+    assert not left.selected and left.replacements
+    assert right.selected and not right.replacements
+    assert left.insertion != right.insertion
+    assert left.insertion[-1] == right.insertion[-1]  # the original Host
+    assert left.insertion[0] == right.insertion[0]  # the enclosing Container
+    readers = [i for i in layout.inputs if i.forwarding]
+    assert [i.name for i in readers] == ["cost", "price"]
+    assert readers[0].forwarding[0].origin == readers[1].forwarding[0].origin
+    assert [i.forwarding[0].applied for i in readers] == [False, True]
+    assert [i.forwarding[0].owner for i in readers] == [s.owner for s in layout.supplies]
+    assert [i.insertion for i in layout.inputs] == [d.insertion for d in observer.decisions]
+    assert [i.forwarding for i in layout.inputs] == [d.forwarding for d in observer.decisions]
+    assert all(not hasattr(n, "_astichi_insertion") for n in ast.walk(piece.tree))
+
+
+def test_fallback_callback_failure_closes_the_session() -> None:
+    class Refuse(Recorder):
+        def select_fallback(self, event):
+            raise RuntimeError("refuse selection")
+
+    with astichi.observe(Refuse()) as session:
+        piece = astichi.compile("with astichi_hole(a) as astichi_fallback:\n pass")
+        with pytest.raises(RuntimeError, match="refuse selection"):
+            session.finish(piece)
+        with pytest.raises(ValueError, match="closed"):
+            session.finish(piece)
+
+
+@pytest.mark.parametrize("replace", [False, True])
+def test_identity_forwarding_depends_on_all_enclosing_defaults(replace: bool) -> None:
+    observer = Recorder()
+    with astichi.observe(observer) as session:
+        b = astichi.build()
+        b.add.Host(astichi.compile(
+            "with astichi_hole(a) as astichi_fallback:\n"
+            " with astichi_hole(b) as astichi_fallback:\n"
+            "  temp = astichi_pass(x)\n"
+            "astichi_hole(reader)"
+        ).bind_identifier(x="x"))
+        b.add.Read(astichi.compile("return astichi_pass(x, outer_bind=True)"))
+        b.Host.reader.add.Read()
+        if replace:
+            b.add.Replace(astichi.compile("pass"))
+            b.Host.a.add.Replace()
+        piece = b.build()
+        assert session.finish(piece) == ast.unparse(piece.to_executable_ast())
+
+    layout = observer.layout
+    assert layout is not None
+    outer, inner = layout.fallbacks
+    assert outer.selected == inner.selected == (not replace)
+    assert inner.parents == (outer.site,) and not inner.replacements
+    (reader,) = [entry for entry in layout.inputs if entry.forwarding]
+    assert reader.name == "x"
+    assert reader.forwarding[0].applied == (not replace)
+    assert (reader.origin is None) == replace

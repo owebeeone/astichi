@@ -44,6 +44,46 @@ class IdentifierBatch:
     requests: tuple[tuple[str, str], ...]
 
 
+type InsertionPath = tuple[int, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Insertion:
+    """A physical use in this session. Reuse prefixes the earlier path."""
+
+    serial: int
+    source: str
+    target: str | None
+    order: int
+
+
+@dataclass(frozen=True, slots=True)
+class FallbackSelection:
+    site: TreePath
+    insertion: InsertionPath
+    name: str
+    parents: tuple[TreePath, ...]
+    replacements: tuple[InsertionPath, ...]
+    selected: bool
+
+
+@dataclass(frozen=True, slots=True)
+class SupplySite:
+    origin: Origin
+    owner: InsertionPath
+    insertion: InsertionPath
+    guards: tuple[TreePath, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Forwarding:
+    """A reader's tentative operation and its final disposition."""
+
+    origin: Origin
+    owner: InsertionPath
+    applied: bool
+
+
 @dataclass(frozen=True)
 class Input:
     """One use in the assembled program, before lexical renaming."""
@@ -55,6 +95,8 @@ class Input:
     collision_domain: int | None
     ordinal: int | None
     is_binding: bool | None
+    insertion: InsertionPath = ()
+    forwarding: tuple[Forwarding, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -62,6 +104,9 @@ class Composition:
     template: ast.Module
     inputs: tuple[Input, ...]
     statements: tuple[StatementPlacement, ...]
+    insertions: tuple[Insertion, ...] = ()
+    fallbacks: tuple[FallbackSelection, ...] = ()
+    supplies: tuple[SupplySite, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +114,8 @@ class Rename(BindingDecision):
     """The live occurrence's binding link survives lexical renaming."""
 
     origin: Origin | None
+    insertion: InsertionPath = ()
+    forwarding: tuple[Forwarding, ...] = ()
 
 
 class Observer[T](Protocol):
@@ -120,6 +167,10 @@ class Observation[T]:
         self._finishing = False
         self._suppliers: dict[IdentifierSupply, int] = {}
         self._closed = False
+        self._steps: dict[Origin, Substitution] = {}
+        self._supply_by_key: dict[tuple[int, str], IdentifierSupply] = {}
+        self._placements: dict[int, dict[TreePath, tuple[InsertionPath, tuple[Origin, ...]]]] = {}
+        self.insertions: list[Insertion] = []
         # Holding the pieces also prevents id reuse during the build.
         self._pieces: dict[int, tuple[BasicComposable, dict[TreePath, Origin]]] = {}
 
@@ -147,7 +198,7 @@ class Observation[T]:
         """Preserve identities through copies and removal of external declarations."""
         self._check()
         links = self._origins(source)
-        if links and external:
+        if (links or self._placements.get(id(source))) and external:
             from astichi.lowering import apply_external_bindings
 
             # The external operation may delete a statement, shifting
@@ -163,6 +214,7 @@ class Observation[T]:
             self.remember(result, replay, detach=True)
             return
         self._pieces[id(result)] = result, links.copy()
+        self._placements[id(result)] = self._placements.get(id(source), {})
 
     def bound(self, source: BasicComposable, result: BasicComposable, plan: IdentifierPlan) -> None:
         self._check()
@@ -170,8 +222,10 @@ class Observation[T]:
         links = self._origins(source).copy()
         for supply in result._suppliers[len(source._suppliers) :]:
             self._suppliers[supply] = self._count
+            self._supply_by_key[self._count, supply.key] = supply
         self._record(source._tree_for_emit_or_materialize(), plan, links)
         self._pieces[id(result)] = result, links
+        self._placements[id(result)] = self._placements.get(id(source), {})
         self._closed = False
 
     def forward(self, supplies: Supplies, before: ast.Module, plan: IdentifierPlan) -> None:
@@ -184,10 +238,13 @@ class Observation[T]:
             if hasattr(node, "_astichi_origin")
         }
         suppliers = {s.key: self._suppliers[s] for s in supplies if s in self._suppliers}
+        operation = self._count
         self._record(before, plan, links, suppliers=suppliers)
         for path, node in _walk(plan.tree):
             if path in links:
                 node._astichi_origin = links[path]
+                if links[path].operation == operation:
+                    node._astichi_attempts = (*getattr(node, "_astichi_attempts", ()), links[path])
         self._closed = False
 
     def _record(
@@ -222,7 +279,9 @@ class Observation[T]:
             origin = Origin(self._count, path)
             links[path] = origin
             self._targets[origin] = new
-            changes.append(Substitution(origin, old, new, prior, supplier))
+            step = Substitution(origin, old, new, prior, supplier)
+            changes.append(step)
+            self._steps[origin] = step
         if expected != _names(plan.tree):
             raise ValueError("unplanned identifier changes")
         if not changes:
@@ -254,9 +313,12 @@ class Observation[T]:
         """Carry origins only on private clones through the real splice."""
         self._check(during_capture=True)
         links = self._origins(piece)
-        if links:
+        placements = self._placements.get(id(piece), {})
+        if links or placements:
             found = 0
             for path, node in _walk(tree):
+                if path in placements:
+                    node._astichi_insertion, node._astichi_attempts = placements[path]
                 if path in links:
                     if not isinstance(node, (ast.Name, ast.arg)):
                         raise ValueError(f"changed identifier path {path!r}")
@@ -275,12 +337,100 @@ class Observation[T]:
         """Index cloned occurrences by their new paths for a later use."""
         self._check()
         links = {}
+        placements = {}
         for path, node in _walk(tree):
+            if hasattr(node, "_astichi_insertion") or hasattr(node, "_astichi_attempts"):
+                placements[path] = (getattr(node, "_astichi_insertion", ()),
+                                    getattr(node, "_astichi_attempts", ()))
+                if detach:
+                    vars(node).pop("_astichi_insertion", None)
+                    vars(node).pop("_astichi_attempts", None)
             if hasattr(node, "_astichi_origin"):
                 links[path] = node._astichi_origin
                 if detach:
                     del node._astichi_origin
         self._pieces[id(piece)] = piece, links
+        self._placements[id(piece)] = placements
+
+    def place(
+        self, tree: ast.Module, source: str, target: str | None, order: int,
+        parent: InsertionPath = (),
+    ) -> InsertionPath:
+        """Stamp private input nodes before any of the different splice operations."""
+        self._check()
+        event = Insertion(len(self.insertions), source, target, order)
+        self.insertions.append(event)
+        prefix = (*parent, event.serial)
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.stmt, ast.Name, ast.arg)):
+                node._astichi_insertion = (*prefix, *getattr(node, "_astichi_insertion", ()))
+        if callback := getattr(self._observer, "insert", None):
+            self._closed = True
+            callback(event)
+            self._closed = False
+        return prefix
+
+    def retract(self, node: ast.AST, count: int) -> None:
+        """Return to the original binding. Keep the declined edge as evidence."""
+        # Drop attempts that depended on an output that no longer exists.
+        # Keep the declined step, which explains why its input survived.
+        for index in range(count):
+            origin = node._astichi_origin
+            if index + 1 == count:
+                attempts = node._astichi_attempts
+                node._astichi_attempts = attempts[:attempts.index(origin) + 1]
+            prior = self._steps[origin].predecessor
+            if prior is None:
+                del node._astichi_origin
+            else:
+                node._astichi_origin = prior
+
+    def selections(self, tree: ast.Module) -> tuple[tuple[FallbackSelection, ...], tuple[SupplySite, ...]]:
+        from astichi.materialize.branches import Selection
+
+        inventory = Selection(tree)
+        owners = {path: node._astichi_insertion for path, node in _walk(tree)
+                  if hasattr(node, "_astichi_insertion")}
+        owners[()] = ()
+        gates = inventory.branches
+        events = []
+        for index, gate in enumerate(gates):
+            event = FallbackSelection(
+                gate.path, getattr(gate.node, "_astichi_insertion", ()), gate.key,
+                tuple(gates[i].path for i in gate.parents),
+                tuple(getattr(shell, "_astichi_insertion", ()) for shell in gate.overrides),
+                inventory.replaced.isdisjoint((*gate.parents, index)),
+            )
+            gate.node._astichi_selected = event.selected
+            events.append(event)
+            if callback := getattr(self._observer, "select_fallback", None):
+                callback(event)
+        sources = []
+        for site in inventory.sites:
+            node = site.node
+            origin = getattr(node, "_astichi_origin", None)
+            route = set()
+            while origin is not None:
+                route.add(origin)
+                step = self._steps[origin]
+                if step.supplier is None:
+                    key = step.source_name.removesuffix("__astichi_arg__")
+                    supply = self._supply_by_key[origin.operation, key]
+                    if not supply.guarded or supply in getattr(node, "_astichi_offers", ()):
+                        sources.append(SupplySite(
+                            origin, owners[site.owner(supply)], getattr(node, "_astichi_insertion", ()),
+                            tuple(gates[i].path for i in site.guards),
+                        ))
+                origin = step.predecessor
+            attempts = []
+            for attempt in vars(node).pop("_astichi_attempts", ()):
+                change = self._steps[attempt]
+                assert change.supplier is not None
+                key = change.source_name.removesuffix("__astichi_arg__")
+                supply = self._supply_by_key[change.supplier, key]
+                attempts.append(Forwarding(attempt, owners[site.owner(supply)], attempt in route))
+            node._astichi_forwarding = tuple(attempts)
+        return tuple(events), tuple(sources)
 
     def finish(self, piece: BasicComposable) -> T:
         """Materialize once. The observer receives the executable only at the end."""
@@ -311,4 +461,7 @@ def observe[T](observer: Observer[T]) -> Iterator[Observation[T]]:
         session._closed = True
         session._pieces.clear()
         session._suppliers.clear()
+        session._supply_by_key.clear()
+        session._steps.clear()
+        session._placements.clear()
         _active.reset(token)

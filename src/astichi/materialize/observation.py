@@ -27,6 +27,7 @@ class ObservationCapture(BindingCapture):
 
     def start(self, piece: BasicComposable, tree: ast.Module) -> None:
         self.session.attach(piece, tree)
+        self.fallbacks, self.supplies = self.session.selections(tree)
 
     def observe(self, tree: ast.Module, analysis: ScopeAnalysis) -> None:
         self.session.validate(tree)
@@ -39,6 +40,8 @@ class ObservationCapture(BindingCapture):
             if isinstance(copy, (ast.stmt, ast.Name, ast.arg)):
                 copy._astichi_input = i
             original = self.originals[i]
+            vars(original).pop("_astichi_insertion", None)
+            vars(original).pop("_astichi_forwarding", None)
             if hasattr(original, "_astichi_origin"):
                 self.origins[original] = original._astichi_origin
                 del original._astichi_origin
@@ -48,6 +51,8 @@ class ObservationCapture(BindingCapture):
         routes = {(): ()}
         for path, node in _walk(self.template):
             index = vars(node).pop("_astichi_input", None)
+            insertion = vars(node).pop("_astichi_insertion", ())
+            forwarding = vars(node).pop("_astichi_forwarding", ())
             original = self.originals[index] if index is not None else None
             if isinstance(node, ast.stmt):
                 if original in self._blocks:
@@ -58,7 +63,7 @@ class ObservationCapture(BindingCapture):
                         parent = parent[:-1]
                     route = routes[parent]
                 routes[path] = route
-                statements.append(StatementPlacement(path, route))
+                statements.append(StatementPlacement(path, route, insertion))
             if not isinstance(node, (ast.Name, ast.arg)):
                 continue
             if not isinstance(original, (ast.Name, ast.arg)):
@@ -72,11 +77,14 @@ class ObservationCapture(BindingCapture):
                 lexical.collision_domain if lexical else None,
                 lexical.ordinal if lexical else None,
                 lexical.binding_kind.is_binding() if lexical else None,
+                insertion,
+                forwarding,
             )
             self.pending.append((entry, original))
         self.observer.compose(
             Composition(
-                clone_ast(self.template), tuple(e for e, _ in self.pending), tuple(statements)
+                clone_ast(self.template), tuple(e for e, _ in self.pending), tuple(statements),
+                tuple(self.session.insertions), self.fallbacks, self.supplies,
             )
         )
 
@@ -94,6 +102,8 @@ class ObservationCapture(BindingCapture):
                     entry.ordinal,
                     entry.is_binding,
                     self.origins.get(original),
+                    entry.insertion,
+                    entry.forwarding,
                 )
             )
         self.observer.rename(tuple(decisions))

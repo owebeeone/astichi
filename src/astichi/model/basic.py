@@ -192,9 +192,10 @@ class BasicComposable(Composable):
 
     def emit(self, *, provenance: bool = True) -> str:
         from astichi.emit import emit_source
-        from astichi.materialize.api import _reify_scope_keep_metadata_for_emit
+        from astichi.materialize.api import _forget_forwarding, _reify_scope_keep_metadata_for_emit
 
         tree = clone_ast(self._tree_for_emit_or_materialize())
+        _forget_forwarding(tree)
         _reify_scope_keep_metadata_for_emit(tree)
         return emit_source(tree, provenance=provenance)
 

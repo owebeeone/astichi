@@ -220,12 +220,22 @@ def _identifier_owners(piece: BasicComposable, tree: ast.Module) -> dict[str, An
     """A later insertion can distinguish owners with identical bound syntax."""
     indices: dict[IdentifierSupply, int] = {}
 
-    def describe(supplies: Supplies) -> list[tuple[int, str, str, bool]]:
+    def describe(supplies: Supplies) -> list[tuple[int, str, str, bool, bool]]:
         # Stable, local ordinals retain sharing across synthetic wrappers.
-        return [(indices.setdefault(s, len(indices)), s.key, s.target, s.inline) for s in supplies]
+        return [(indices.setdefault(s, len(indices)), s.key, s.target, s.inline, s.guarded)
+                for s in supplies]
 
     return {
         "root": describe(piece._suppliers),
+        # Equal emitted names may revert to different inputs on a later fill.
+        "conditional": [
+            (i, describe(getattr(node, "_astichi_offers", ())),
+             [(describe((step.supply,)), step.source,
+               None if step.keywords is None else [ast.dump(k) for k in step.keywords])
+              for step in getattr(node, "_astichi_conditional", ())])
+            for i, node in enumerate(ast.walk(tree))
+            if getattr(node, "_astichi_offers", ()) or getattr(node, "_astichi_conditional", ())
+        ],
         "shells": [
             (index, describe(supplies))
             for index, node in enumerate(ast.walk(tree))

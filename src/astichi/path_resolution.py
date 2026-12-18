@@ -388,6 +388,7 @@ class AddressableShell:
     # New inputs to a saved shell cross the original insertion edges
     # from the innermost owner outwards, just as in a single build.
     supply_chain: tuple[Supplies, ...] = ()
+    insertion: tuple[int, ...] = ()
 
     def forwarding_steps(self, root: Supplies) -> Iterator[Supplies]:
         """A synthetic wrapper can carry the very same request as its root."""
@@ -479,7 +480,9 @@ class ShellIndex:
                     if info.ref_path is not None:
                         ref_path = normalize_ref_path(info.ref_path)
                         matches.setdefault(ref_path, []).append(
-                            AddressableShell(ref_path, node.body, chain)
+                            AddressableShell(
+                                ref_path, node.body, chain, getattr(node, "_astichi_insertion", ())
+                            )
                         )
                     bodies.append((ref_path, node.body))
             pending.extend((child, ref_path, chain) for child in ast.iter_child_nodes(node))

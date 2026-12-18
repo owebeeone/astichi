@@ -25,7 +25,9 @@ Use a fresh consumer after a failure. Callback trees are detached copies.
 | Callback | Evidence available at this point |
 |---|---|
 | `bind_identifiers(batch)` | The input tree, `batch.requests` and the selected occurrences in `batch.substitutions`. Each origin is an operation number and input AST path. |
-| `compose(layout)` | Normalized syntax before hygiene, ordered statement placements and input occurrences with their surviving origins. Reused blocks have distinct insertion numbers. |
+| `insert(event)` (optional) | A root or insertion before splicing, with a session-local `serial`, `source`, `target` and `order`. Roots have no target. |
+| `select_fallback(event)` (optional) | A defaulted hole just before normalization, including its physical site, enclosing defaults, replacement paths and final selection. |
+| `compose(layout)` | Normalized syntax before hygiene, ordered statement placements, input occurrences, insertion events, fallback decisions and supplier sites. |
 | `rename(decisions)` | The live lexical choices for those occurrences, including their scope, collision domain, ordinal, binding role and emitted spelling where available. |
 | `finish(executable)` | A separate executable for the final comparison. The consumer returns the result to the caller. |
 
@@ -36,11 +38,24 @@ occurrence. Its `supplier` names the operation supplying a forwarded
 binding at the insertion edge. A parent can supply the name without
 having an earlier occurrence in the child. The two links are independent.
 
-An operation can involve inputs that never reach the selected result.
-Use the surviving placements and links in `compose` to identify them.
-The layout describes block insertions. Expression, signature and clause
-insertions are already realized. This interface does not reconstruct their
-intermediate operations. Session history is local and is never serialized.
+An input's `insertion` is a path of serials, outermost first. Reusing a
+saved assembly prefixes its existing paths. Two copies can share a binding
+origin while having different owners and different fallback choices.
+The path follows the use through renaming. Use `layout.insertions` for
+the event history and `layout.inputs` for what actually survived.
+Only statement placements reopen blocks in the normalized tree.
+Expression, signature and clause splices are already realized there.
+
+A fallback is selected if it has no replacement in its suite and all
+enclosing defaults are selected. `layout.fallbacks` includes inactive
+nested sites. Each `layout.supplies` entry links a declaration to its
+physical owner and the fallback sites guarding it. An input's `forwarding`
+lists attempts and whether each applied. If a later build discards the
+only source of `cost="price"`, an inserted outer read resumes at `cost`
+and can receive a binding from an enclosing owner. Another live source
+for that same request on that same owner keeps the forwarding in force.
+
+Session history is local and is never serialized.
 Recompiling emitted code starts a fresh observation of the emitted input.
 Python and native lowering use the same identifier plan. An overlapping
 map uses the common rewrite. For other maps a native overlay can supply

@@ -9,7 +9,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from astichi.identifier_supply import IdentifierSupply, shell_supplies
-from astichi.lowering.markers import defaulted_block_hole_name
+from astichi.asttools import clone_ast
+from astichi.lowering.markers import defaulted_block_hole_name, set_boundary_explicit_bind_state
 from astichi.materialize.bindings import TreePath
 from astichi.path_resolution import extract_block_insert_shell
 
@@ -61,6 +62,7 @@ class Selection:
     """One inventory of sites, including dormant ones, before branch erasure."""
 
     def __init__(self, tree: ast.Module) -> None:
+        self.tree = tree
         self.branches: list[Branch] = []
         self.sites = list(self._walk(tree, (), (), {}, None, {}))
         self.replaced = {i for i, gate in enumerate(self.branches) if gate.overrides}
@@ -80,7 +82,7 @@ class Selection:
     ) -> Iterator[Site]:
         if supplies := shell_supplies(node):
             owners = owners | dict.fromkeys(supplies, path)
-        if isinstance(node, (ast.Name, ast.arg)):
+        if isinstance(node, (ast.Name, ast.arg)) or hasattr(node, "_astichi_offers"):
             yield Site(node, path, guards, owners, parent)
         body_guards = guards
         name = defaulted_block_hole_name(node)
@@ -126,4 +128,55 @@ class Selection:
                 if observer is not None:
                     observer.retract(node, len(steps) - index)
                 node._astichi_conditional = steps[:index]
+                self._resume(site, step, observer)
                 break
+
+    def _resume(self, site: Site, revoked: Forward, observer: Observation | None) -> None:
+        """An enclosing owner may now see a different incoming key.
+
+        Only a previously selected boundary resumes. Never rescan unrelated
+        names or replay an earlier owner against its own output.
+        """
+        from astichi.materialize.plan import IdentifierPlan
+
+        owner = site.owner(revoked.supply)
+        ancestors = {path for path in site.owners.values()
+                     if len(path) < len(owner) and owner[:len(path)] == path}
+        node = site.node
+        assert isinstance(node, (ast.Name, ast.arg))
+        for path in sorted(ancestors, key=len, reverse=True):
+            key = node.id if isinstance(node, ast.Name) else node.arg
+            supplies = tuple(s for s, p in site.owners.items() if p == path and s.key == key)
+            if not supplies:
+                continue
+            (supply,) = supplies
+            active = True
+            if supply.guarded:
+                candidates = self.sources[path, supply]
+                if not candidates:
+                    raise ValueError(f"lost conditional source for {key!r}")
+                active = any(self.live(source) for source in candidates)
+            before = clone_ast(self.tree) if observer is not None else None
+            previous = getattr(node, "_astichi_conditional", ())
+            keywords = None
+            if revoked.keywords is not None:
+                assert isinstance(site.parent, ast.Call)
+                keywords = tuple(site.parent.keywords)
+                set_boundary_explicit_bind_state(site.parent)
+            plan = IdentifierPlan(self.tree, {key: supply.target})
+            plan.select(node, supply.target)
+            plan.apply()
+            if observer is not None:
+                assert before is not None
+                observer.forward(supplies, before, plan)
+            if not active:
+                if isinstance(node, ast.Name):
+                    node.id = key
+                else:
+                    node.arg = key
+                if keywords is not None:
+                    site.parent.keywords = list(keywords)
+                if observer is not None:
+                    observer.retract(node, 1)
+            elif supply.guarded or previous:
+                node._astichi_conditional = (*previous, Forward(supply, key, keywords))

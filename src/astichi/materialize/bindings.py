@@ -29,6 +29,7 @@ class BlockInsertion:
 class StatementPlacement:
     path: TreePath
     blocks: tuple[BlockInsertion, ...]
+    insertion: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

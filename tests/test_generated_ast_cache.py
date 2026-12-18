@@ -146,3 +146,32 @@ def test_builder_to_executable_ast_rejects_two_cache_surfaces(tmp_path) -> None:
 
     with pytest.raises(ValueError, match="either cache or cache_dir"):
         builder.to_executable_ast(cache=GeneratedAstCache(tmp_path), cache_dir=tmp_path)
+
+
+def test_cache_distinguishes_readers_after_a_shared_default_is_removed(tmp_path) -> None:
+    cache = GeneratedAstCache(tmp_path)
+
+    def build(key):
+        first = astichi.build()
+        first.add.Host(astichi.compile(
+            "def record(cost, base):\n"
+            " with astichi_hole(load) as astichi_fallback:\n"
+            "  temp = astichi_pass(cost) + astichi_pass(base)\n"
+            " astichi_hole(read)"
+        ).bind_identifier(cost="rate", base="rate"))
+        first.add.Read(astichi.compile(f"return astichi_pass({key}, outer_bind=True)"))
+        first.Host.read.add.Read()
+        saved = first.build()
+        final = astichi.build()
+        final.add.Saved(saved)
+        final.add.Replace(astichi.compile("pass"))
+        final.Saved.Host.load.add.Replace()
+        return saved.emit(provenance=False), final
+
+    cost_text, cost = build("cost")
+    base_text, base = build("base")
+    assert cost_text == base_text
+    assert cache.key_for_builder_graph(cost.graph) != cache.key_for_builder_graph(base.graph)
+    for builder, expected in [(cost, 7), (base, 9), (cost, 7)]:
+        ns = _exec_tree(builder.to_executable_ast(cache=cache))
+        assert ns["record"](7, 9) == expected

@@ -166,6 +166,7 @@ class _BlockContribution:
     ref_path: RefPath
     keep_names: frozenset[str] = frozenset()
     supplies: Supplies = ()
+    insertion: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1286,6 +1287,13 @@ def build_merge(
                 if observation is not None and source_piece is not source_record.composable:
                     source_tree = clone_ast(source_piece._tree_for_emit_or_materialize())
                     observation.attach(source_piece, source_tree)
+                insertion = ()
+                if observation is not None:
+                    source_tree = clone_ast(source_tree)
+                    insertion = observation.place(
+                        source_tree, edge.source_instance, effective_target_name,
+                        edge.order, target_shell.insertion,
+                    )
                 # Binding a parent can redirect a previously resolved child
                 # input. Apply that distinct operation at this edge, before
                 # flattening loses which piece supplied each binding.
@@ -1484,6 +1492,7 @@ def build_merge(
                         edge_index=_idx,
                         body=contrib_body,
                         supplies=source_piece._suppliers,
+                        insertion=insertion,
                         shell_name=shell_name,
                         ref_path=inserted_ref_path,
                         keep_names=source_piece.keep_names,
@@ -1539,7 +1548,7 @@ def build_merge(
 
             # Selection is local to a statement suite. Revisit previously
             # attached readers too, before an enclosing edge consumes them.
-            if scoped_block_replacements and any(
+            if any(
                 getattr(node, "_astichi_conditional", ()) for node in ast.walk(trees[inst_name])
             ):
                 BranchSelection(trees[inst_name]).settle(observation)
@@ -1557,6 +1566,8 @@ def build_merge(
     for name in root_names:
         merged_arg_binding_pairs.update(instance_records[name].composable.arg_bindings)
         merged_keep_names.update(instance_records[name].composable.keep_names)
+        if observation is not None:
+            root_insertion = observation.place(trees[name], name, None, 0)
         merged_body.extend(
             _wrap_in_root_scope(
                 trees[name].body,
@@ -1565,6 +1576,9 @@ def build_merge(
                 supplies=instance_records[name].composable._suppliers,
             )
         )
+
+        if observation is not None:
+            merged_body[-1]._astichi_insertion = root_insertion
 
     merged_tree = ast.Module(body=merged_body, type_ignores=[])
     ast.fix_missing_locations(merged_tree)
@@ -2823,6 +2837,8 @@ class _HoleReplacementTransformer(
                 copy_body=copy_body,
             )
             attach_supplies(shell, contrib.supplies)
+            if contrib.insertion:
+                shell._astichi_insertion = contrib.insertion
             result.append(shell)
         return result
 
@@ -3307,6 +3323,14 @@ _EXECUTABLE_COMMENT_POLICY = _ExecutableCommentPolicy()
 _COMMENTED_SOURCE_POLICY = _CommentedSourcePolicy()
 
 
+def _forget_forwarding(tree: ast.Module) -> None:
+    """Branch rebinding data belongs only to a still composable value."""
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Name, ast.arg)):
+            vars(node).pop("_astichi_conditional", None)
+        vars(node).pop("_astichi_offers", None)
+
+
 def _normalize_defaulted_block_holes(tree: ast.AST) -> None:
     """Select defaulted block-hole branches before the materialize gate."""
     _DefaultedBlockHoleNormalizer().visit(tree)
@@ -3351,16 +3375,16 @@ class _DefaultedBlockHoleNormalizer(ast.NodeTransformer):
                 elif visited is not None:
                     result.append(visited)
                 continue
-            if hole_name in shell_targets:
+            selected = hole_name not in shell_targets
+            if vars(stmt).pop("_astichi_selected", selected) != selected:
+                raise ValueError("observed fallback differs from physical selection")
+            if not selected:
                 result.append(_make_block_hole_anchor(hole_name, stmt))
                 continue
             fallback = [_mark_defaulted_fallback_source(clone_ast(s), hole_name) for s in stmt.body]  # type: ignore[attr-defined]
-            for fallback_stmt in fallback:
-                visited = self.visit(fallback_stmt)
-                if isinstance(visited, list):
-                    result.extend(visited)
-                elif visited is not None:
-                    result.append(visited)
+            # A default body is itself a suite. Resolve its own default and
+            # replacement siblings together, including immediately nested sites.
+            result.extend(self._visit_statement_list(fallback))
         return result
 
 
@@ -3413,6 +3437,7 @@ def materialize_composable(
     if _capture is not None:
         _capture.start(composable, tree)
     _normalize_defaulted_block_holes(tree)
+    _forget_forwarding(tree)
     gate_markers = recognize_markers(tree)
     gate_provisional = BasicComposable(
         tree=tree,
@@ -5140,8 +5165,15 @@ class _ArgIdentifierResolver(ast.NodeTransformer):
             return name
         return self._bindings.get(base, name)
 
-    def _resolve_dotted(self, name: str) -> str:
-        return ".".join(self._resolve(segment) for segment in name.split("."))
+    def _field(self, node: ast.AST, name: str) -> str:
+        resolved = self._resolve(name)
+        if resolved != name:
+            key, _ = strip_identifier_suffix(name)
+            self._plan.field_sites.setdefault(key, []).append(node)
+        return resolved
+
+    def _resolve_dotted(self, node: ast.AST, name: str) -> str:
+        return ".".join(self._field(node, segment) for segment in name.split("."))
 
     def visit_Call(self, node: ast.Call) -> ast.AST:
         # A suffixed operand can become a different key of the same batch.
@@ -5158,15 +5190,15 @@ class _ArgIdentifierResolver(ast.NodeTransformer):
         return self.generic_visit(node)
 
     def visit_FunctionDef(self, node: ast.FunctionDef) -> ast.AST:
-        node.name = self._resolve(node.name)
+        node.name = self._field(node, node.name)
         return self.generic_visit(node)
 
     def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> ast.AST:
-        node.name = self._resolve(node.name)
+        node.name = self._field(node, node.name)
         return self.generic_visit(node)
 
     def visit_ClassDef(self, node: ast.ClassDef) -> ast.AST:
-        node.name = self._resolve(node.name)
+        node.name = self._field(node, node.name)
         return self.generic_visit(node)
 
     def visit_Name(self, node: ast.Name) -> ast.AST:
@@ -5181,18 +5213,18 @@ class _ArgIdentifierResolver(ast.NodeTransformer):
 
     def visit_Import(self, node: ast.Import) -> ast.AST:
         for alias in node.names:
-            alias.name = self._resolve_dotted(alias.name)
+            alias.name = self._resolve_dotted(alias, alias.name)
             if alias.asname is not None:
-                alias.asname = self._resolve(alias.asname)
+                alias.asname = self._field(alias, alias.asname)
         return node
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> ast.AST:
         if node.module is not None:
-            node.module = self._resolve_dotted(node.module)
+            node.module = self._resolve_dotted(node, node.module)
         for alias in node.names:
-            alias.name = self._resolve(alias.name)
+            alias.name = self._field(alias, alias.name)
             if alias.asname is not None:
-                alias.asname = self._resolve(alias.asname)
+                alias.asname = self._field(alias, alias.asname)
         return node
 
     def visit_keyword(self, node: ast.keyword) -> ast.AST:
@@ -5200,7 +5232,7 @@ class _ArgIdentifierResolver(ast.NodeTransformer):
         # `keyword.arg is None` is the `**mapping` splat and has no
         # identifier to resolve.
         if node.arg is not None:
-            node.arg = self._resolve(node.arg)
+            node.arg = self._field(node, node.arg)
         return self.generic_visit(node)
 
 
@@ -5228,6 +5260,12 @@ def _resolve_boundary_imports(
         return
     scope_bodies: list[list[ast.stmt]] = [tree.body] if isinstance(tree, ast.Module) else []
     scope_bodies.extend(shell_node.body for shell_node in _find_astichi_shell_nodes(tree))
+    # A declaration authored only in a default belongs to that suite.
+    # Collect it without rewriting the surrounding function's parameters.
+    scope_bodies.extend(
+        node.body for node in ast.walk(tree)
+        if isinstance(node, ast.With) and defaulted_block_hole_name(node) is not None
+    )
     for scope_body in scope_bodies:
         declared_imports = _declared_imports_in_body(scope_body)
         local_map = {

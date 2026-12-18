@@ -6,7 +6,7 @@ import ast
 from dataclasses import dataclass
 
 from astichi.identifier_supply import IdentifierSupply, Supplies
-from astichi.lowering.markers import defaulted_block_hole_name
+from astichi.lowering.markers import IMPORT, PASS, defaulted_block_hole_name, is_call_to_marker
 from astichi.materialize.branches import Forward
 from astichi.materialize.bindings import TreePath, _walk
 
@@ -29,6 +29,8 @@ class IdentifierPlan:
         self.requests = tuple(sorted(requests.items()))
         self._selected: dict[ast.Name | ast.arg, Selection] = {}
         self.inline: set[str] = set()
+        # Definition names, aliases and keyword labels live on their owner node.
+        self.field_sites: dict[str, list[ast.AST]] = {}
 
     def supplies(self) -> Supplies:
         # A request is justified by the actual marker operands / suffix slots.
@@ -38,10 +40,10 @@ class IdentifierPlan:
         for node in ast.walk(self.tree):
             if defaulted_block_hole_name(node) is not None:
                 guarded.update(ast.walk(node))
-            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-                    and node.func.id in {"astichi_pass", "astichi_import"} and node.args):
+            if (isinstance(node, ast.Call) and node.args
+                    and (is_call_to_marker(node, PASS) or is_call_to_marker(node, IMPORT))):
                 declarations.add(node.args[0])
-        sites: dict[str, list[ast.AST]] = {}
+        sites = {key: list(nodes) for key, nodes in self.field_sites.items()}
         for node, selected in self._selected.items():
             key = selected.source.removesuffix("__astichi_arg__")
             if node in declarations or key != selected.source:
@@ -76,8 +78,8 @@ class IdentifierPlan:
             keywords = None
             if path[-2:] == ("args", 0):
                 call = originals[path[:-2]]
-                if (isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
-                        and call.func.id in {"astichi_pass", "astichi_import"}):
+                if (isinstance(call, ast.Call)
+                        and (is_call_to_marker(call, PASS) or is_call_to_marker(call, IMPORT))):
                     keywords = tuple(call.keywords)
             node._astichi_conditional = (*previous, Forward(supply, source, keywords))
 
