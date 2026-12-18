@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import ast
-from collections.abc import Iterator, Mapping
+from collections import Counter
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -13,6 +14,8 @@ from astichi.asttools import clone_ast
 from astichi.materialize.bindings import BindingDecision, StatementPlacement, TreePath, _walk
 
 if TYPE_CHECKING:
+    from astichi.identifier_supply import IdentifierSupply, Supplies
+    from astichi.materialize.plan import IdentifierPlan
     from astichi.model.basic import BasicComposable
 
 
@@ -30,6 +33,7 @@ class Substitution:
     source_name: str
     emitted_name: str
     predecessor: Origin | None = None
+    supplier: int | None = None
 
 
 @dataclass(frozen=True)
@@ -37,6 +41,7 @@ class IdentifierBatch:
     operation: int
     template: ast.Module
     substitutions: tuple[Substitution, ...]
+    requests: tuple[tuple[str, str], ...]
 
 
 @dataclass(frozen=True)
@@ -111,51 +116,76 @@ class Observation[T]:
     def __init__(self, observer: Observer[T]) -> None:
         self._observer = observer
         self._count = 0
+        self._targets: dict[Origin, str] = {}
+        self._finishing = False
+        self._suppliers: dict[IdentifierSupply, int] = {}
         self._closed = False
         # Holding the pieces also prevents id reuse during the build.
         self._pieces: dict[int, tuple[BasicComposable, dict[TreePath, Origin]]] = {}
 
-    def _check(self) -> None:
+    def _check(self, *, during_capture: bool = False) -> None:
         if self._closed or current_observation() is not self:
             raise ValueError("observation is closed or inactive")
+        if self._finishing and not during_capture:
+            raise ValueError("observation completion already in progress")
 
     def _origins(self, piece: BasicComposable) -> dict[TreePath, Origin]:
         if id(piece) in self._pieces:
             return self._pieces[id(piece)][1]
+        if piece._history_erased:
+            raise ValueError("materialization erased binding history; observe the original piece")
         if piece.arg_bindings or piece._already_materialized:
             raise ValueError("missing binding evidence: start observation before binding")
         return {}
 
-    def bound(
-        self, source: BasicComposable, result: BasicComposable, names: Mapping[str, str]
+    def carry(
+        self,
+        source: BasicComposable,
+        result: BasicComposable,
+        external: Mapping[str, object] | None = None,
     ) -> None:
-        """Record actual results from either specialization path."""
+        """Preserve identities through copies and removal of external declarations."""
+        self._check()
+        links = self._origins(source)
+        if links and external:
+            from astichi.lowering import apply_external_bindings
+
+            # The external operation may delete a statement, shifting
+            # every subsequent path. Follow the nodes through that edit.
+            replay = clone_ast(source._tree_for_emit_or_materialize())
+            self.attach(source, replay)
+            apply_external_bindings(replay, dict(external))
+            if ast.dump(replay) != ast.dump(
+                result._tree_for_emit_or_materialize()
+            ) or self.origins_in([replay]) != Counter(links.values()):
+                raise ValueError("external binding lost observed inputs; bind externals first")
+            self.validate(replay)
+            self.remember(result, replay, detach=True)
+            return
+        self._pieces[id(result)] = result, links.copy()
+
+    def bound(self, source: BasicComposable, result: BasicComposable, plan: IdentifierPlan) -> None:
         self._check()
         self._closed = True
         links = self._origins(source).copy()
-        tree = source._tree_for_emit_or_materialize()
-        self._record(tree, result._tree_for_emit_or_materialize(), names, links)
+        for supply in result._suppliers[len(source._suppliers) :]:
+            self._suppliers[supply] = self._count
+        self._record(source._tree_for_emit_or_materialize(), plan, links)
         self._pieces[id(result)] = result, links
         self._closed = False
 
-    def pending(
-        self,
-        before: ast.Module,
-        tree: ast.Module,
-        names: Mapping[str, str],
-        *,
-        forwarded: bool = False,
-    ) -> None:
-        """Link forwarded uses resolved later by the common materializer."""
+    def forward(self, supplies: Supplies, before: ast.Module, plan: IdentifierPlan) -> None:
+        """A distinct operation derived from the immediate parent's requests."""
         self._check()
         self._closed = True
         links = {
             path: node._astichi_origin
-            for path, node in _walk(tree)
+            for path, node in _walk(before)
             if hasattr(node, "_astichi_origin")
         }
-        self._record(before, tree, names, links, pending=True, forwarded=forwarded)
-        for path, node in _walk(tree):
+        suppliers = {s.key: self._suppliers[s] for s in supplies if s in self._suppliers}
+        self._record(before, plan, links, suppliers=suppliers)
+        for path, node in _walk(plan.tree):
             if path in links:
                 node._astichi_origin = links[path]
         self._closed = False
@@ -163,43 +193,66 @@ class Observation[T]:
     def _record(
         self,
         tree: ast.Module,
-        result: ast.Module,
-        names: Mapping[str, str],
+        plan: IdentifierPlan,
         links: dict[TreePath, Origin],
         *,
-        pending: bool = False,
-        forwarded: bool = False,
+        suppliers: dict[str, int] | None = None,
     ) -> None:
-        before = _names(tree)
-        after = _names(result)
-        if before.keys() != after.keys():
-            raise ValueError("unsupported structural change during identifier binding")
-        if _other_identifiers(tree) != _other_identifiers(result):
+        if _other_identifiers(tree) != _other_identifiers(plan.tree):
             raise ValueError("unsupported identifier outside a name or parameter occurrence")
+        expected = _names(tree)
         changes = []
-        for path, old in before.items():
-            new = after[path]
+        requests = dict(plan.requests)
+        for path, selection in plan.occurrences().items():
+            old, new = selection.source, selection.target
             key = old.removesuffix("__astichi_arg__")
-            if old == new and (pending or names.get(key) != new):
-                continue
             prior = links.get(path)
-            if (prior is not None and not forwarded) or names.get(key) != new:
+            if (
+                expected.get(path) != old
+                or requests.get(key) != new
+                or (prior is not None and suppliers is None)
+            ):
                 raise ValueError(f"unexpected identifier substitution at {path!r}")
+            supplier = None
+            if suppliers is not None:
+                supplier = suppliers.get(key)
+                if supplier is None:
+                    raise ValueError(f"missing supplier for {key!r}")
+            expected[path] = new
             origin = Origin(self._count, path)
             links[path] = origin
-            changes.append(Substitution(origin, old, new, prior))
-        if not changes and pending:
-            return
+            self._targets[origin] = new
+            changes.append(Substitution(origin, old, new, prior, supplier))
+        if expected != _names(plan.tree):
+            raise ValueError("unplanned identifier changes")
         if not changes:
+            if suppliers is not None:
+                return
             raise ValueError("binding has no supported name occurrences")
         self._observer.bind_identifiers(
-            IdentifierBatch(self._count, clone_ast(tree), tuple(changes))
+            IdentifierBatch(self._count, clone_ast(tree), tuple(changes), plan.requests)
         )
         self._count += 1
 
+    def validate(self, tree: ast.Module) -> None:
+        for path, node in _walk(tree):
+            if hasattr(node, "_astichi_origin"):
+                actual = node.id if isinstance(node, ast.Name) else node.arg
+                if self._targets[node._astichi_origin] != actual:
+                    raise ValueError(f"unexpected identifier substitution at {path!r}")
+
+    @staticmethod
+    def origins_in(nodes: Iterable[ast.AST]) -> Counter[Origin]:
+        return Counter(
+            node._astichi_origin
+            for root in nodes
+            for node in ast.walk(root)
+            if hasattr(node, "_astichi_origin")
+        )
+
     def attach(self, piece: BasicComposable, tree: ast.Module) -> None:
         """Carry origins only on private clones through the real splice."""
-        self._check()
+        self._check(during_capture=True)
         links = self._origins(piece)
         if links:
             found = 0
@@ -212,7 +265,13 @@ class Observation[T]:
             if found != len(links):
                 raise ValueError("lost identifier before composition")
 
-    def remember(self, piece: BasicComposable, tree: ast.Module, *, detach: bool) -> None:
+    def remember(
+        self,
+        piece: BasicComposable,
+        tree: ast.Module,
+        *,
+        detach: bool,
+    ) -> None:
         """Index cloned occurrences by their new paths for a later use."""
         self._check()
         links = {}
@@ -229,6 +288,7 @@ class Observation[T]:
         from astichi.materialize.observation import ObservationCapture
 
         self._check()
+        self._finishing = True
         try:
             if piece._already_materialized:
                 raise ValueError("cannot observe after assembler lowering")
@@ -250,4 +310,5 @@ def observe[T](observer: Observer[T]) -> Iterator[Observation[T]]:
     finally:
         session._closed = True
         session._pieces.clear()
+        session._suppliers.clear()
         _active.reset(token)

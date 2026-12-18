@@ -84,12 +84,6 @@ class BindingCapture:
     def start(self, piece: BasicComposable, tree: ast.Module) -> None:
         """Optional hook before pending substitutions."""
 
-    def resolving(self, tree: ast.Module) -> None:
-        """Start a pending batch."""
-
-    def resolved(self, tree: ast.Module, names: dict[str, str]) -> None:
-        """End a pending batch."""
-
     def prepare(self) -> None:
         """Optional hook on the normalized, unrenamed template."""
 

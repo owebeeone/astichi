@@ -28,14 +28,8 @@ class ObservationCapture(BindingCapture):
     def start(self, piece: BasicComposable, tree: ast.Module) -> None:
         self.session.attach(piece, tree)
 
-    def resolving(self, tree: ast.Module) -> None:
-        self.before = clone_ast(tree)
-
-    def resolved(self, tree: ast.Module, names: dict[str, str]) -> None:
-        self.session.pending(self.before, tree, names)
-        del self.before
-
     def observe(self, tree: ast.Module, analysis: ScopeAnalysis) -> None:
+        self.session.validate(tree)
         super().observe(tree, analysis)
         # The structural passes clone pass operands and synthesize empty
         # statements. Mark only the private template, never the client tree.

@@ -120,14 +120,130 @@ def test_observer_detects_reapplication_before_hygiene(monkeypatch: pytest.Monke
             x="y", y="x"
         )
         # Deliberately restore the old materializer's second substitution.
-        original = api._resolve_boundary_passes
+        original = api._normalize_defaulted_block_holes
 
-        def replay(tree: ast.AST, names: dict[str, str], *, pending_only: bool) -> None:
-            assert pending_only
-            original(tree, names)
+        def replay(tree: ast.Module) -> None:
+            original(tree)
+            api._BoundaryPassRenamer({"x": "y", "y": "x"}).visit(tree)
 
-        monkeypatch.setattr(api, "_resolve_boundary_passes", replay)
+        monkeypatch.setattr(api, "_normalize_defaulted_block_holes", replay)
         with pytest.raises(ValueError, match="unexpected identifier substitution"):
             run.finish(bound)
         assert record.layout is None
         assert record.decisions is None
+
+
+@pytest.mark.parametrize("name", ["x", "other"])
+def test_selected_occurrences_are_independent_of_the_destination(name: str) -> None:
+    record = Recorder()
+    with astichi.observe(record) as session:
+        child = astichi.compile(
+            "def other(x): return x\nresult = (x__astichi_arg__, x, astichi_pass(x))"
+        ).bind_identifier(x=name)
+        builder = astichi.build()
+        builder.add.Host(astichi.compile("astichi_hole(a)"))
+        builder.add.Child(child)
+        for order in (1, 2):
+            builder.Host.a.add.Child(order=order)
+        session.finish(builder.build())
+    (batch,) = record.batches
+    assert batch.requests == (("x", name),)
+    assert [entry.source_name for entry in batch.substitutions] == ["x__astichi_arg__", "x"]
+    assert record.layout is not None
+    assert [entry.origin for entry in record.layout.inputs if entry.origin] == [
+        s.origin for s in batch.substitutions
+    ] * 2
+
+
+@pytest.mark.parametrize("mapping", [(), ({},)])
+def test_empty_external_binding_preserves_overlap_detection(mapping: tuple) -> None:
+    source = astichi.compile("return astichi_pass(x), astichi_pass(y)")
+    with astichi.observe(Recorder()):
+        first = source.bind_identifier(x="y").bind(*mapping)
+        with pytest.raises(ValueError, match="ambiguous sequential"):
+            first.bind_identifier(y="x")
+
+
+def test_immutable_copies_do_not_drop_the_plan() -> None:
+    record = Recorder()
+    with astichi.observe(record) as session:
+        initial = astichi.compile("return astichi_pass(x)").bind_identifier(x="key")
+        clone = initial.bind({}).with_keep_names({"key"}).bind()
+        assert session.finish(clone) == "return key"
+    assert record.layout is not None
+    assert record.layout.inputs[0].origin == record.batches[0].substitutions[0].origin
+
+
+def test_ordinary_materialization_does_not_launder_a_prebound_input() -> None:
+    with astichi.observe(Recorder()) as run:
+        bound = astichi.compile("return astichi_pass(x)").bind_identifier(x="key")
+        result = bound.materialize()
+        with pytest.raises(ValueError, match="erased binding history"):
+            run.finish(result)
+    with astichi.observe(Recorder()) as fresh:
+        with pytest.raises(ValueError, match="erased binding history"):
+            fresh.finish(result.bind())
+    with astichi.observe(Recorder()) as fresh:
+        assert fresh.finish(astichi.compile("return key")) == "return key"
+
+
+def test_recursive_finish_cannot_publish_another_result() -> None:
+    class Consumer(Recorder):
+        def compose(self, composition: Composition) -> None:
+            with pytest.raises(ValueError, match="already in progress"):
+                run.finish(other)
+            super().compose(composition)
+
+    other = astichi.compile("return 2")
+    with astichi.observe(Consumer()) as run:
+        assert run.finish(astichi.compile("return 1")) == "return 1"
+    with astichi.observe(Recorder()) as fresh:
+        assert fresh.finish(other) == "return 2"
+
+
+def test_selected_block_may_not_silently_lose_its_links(monkeypatch: pytest.MonkeyPatch) -> None:
+    from astichi.materialize import api
+
+    original = api._replace_targets_in_tree
+
+    def drop_link(tree, **kwargs):
+        original(tree, **kwargs)
+        for call in ast.walk(tree):
+            if isinstance(call, ast.Call) and getattr(call.func, "id", None) == "astichi_pass":
+                call.args[0] = ast.copy_location(ast.Name(id="other", ctx=ast.Load()), call.args[0])
+
+    monkeypatch.setattr(api, "_replace_targets_in_tree", drop_link)
+    with astichi.observe(Recorder()):
+        builder = astichi.build()
+        builder.add.Host(astichi.compile("def fn(): astichi_hole(a)"))
+        builder.add.Child(astichi.compile("return astichi_pass(x)").bind_identifier(x="y"))
+        builder.Host.a.add.Child()
+        with pytest.raises(ValueError, match="lost binding identity"):
+            builder.build()
+
+
+def test_external_statement_removal_reindexes_real_occurrences() -> None:
+    record = Recorder()
+    with astichi.observe(record) as run:
+        source = astichi.compile("astichi_bind_external(n)\nreturn n, x__astichi_arg__, key")
+        bound = source.bind_identifier(x="key").bind(n=2)
+        assert run.finish(bound) == "return (2, key, key)"
+    assert record.layout is not None
+    assert [entry.origin for entry in record.layout.inputs] == [
+        record.batches[0].substitutions[0].origin,
+        None,
+    ]
+
+
+def test_unbound_sibling_stays_unbound_on_emission() -> None:
+    builder = astichi.build()
+    builder.add.Read(astichi.compile("return slot__astichi_arg__"))
+    builder.add.Write(astichi.compile("slot__astichi_arg__=9").bind_identifier(slot="bound"))
+    built = builder.build()
+    text = built.emit(provenance=False)
+    assert "return slot__astichi_arg__" in text
+    with pytest.raises(ValueError, match="ambiguous binding"):
+        built.bind_identifier(slot="bound")
+    for piece in (built, astichi.compile(text, source_kind="astichi-emitted")):
+        with pytest.raises(ValueError, match="unresolved identifier"):
+            piece.to_executable_ast()

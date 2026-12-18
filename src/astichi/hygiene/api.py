@@ -379,7 +379,7 @@ def assign_scope_identity(
     # those names in the outer scope so `rename_scope_collisions`
     # unifies them with the outer scope's binding instead of treating
     # them as a fresh per-shell rename target.
-    fresh_scope_imported_names = _collect_fresh_scope_imports(
+    fresh_scope_imported_names, bound_imports = _collect_fresh_scope_imports(
         composable.tree, composable.markers
     )
     marker_scope_trust_declarations = _collect_fresh_scope_trust_declarations(
@@ -390,6 +390,7 @@ def assign_scope_identity(
         metadata_scope_trust_declarations,
     )
     visitor = _ScopeIdentityVisitor(
+        bound_imports_by_node=bound_imports,
         ignored_name_nodes=ignored_name_nodes,
         preserved_names=effective_preserved_names,
         trust_names=effective_trust_names,
@@ -642,7 +643,7 @@ def _collect_fresh_scope_trust_declarations(
 
 def _collect_fresh_scope_imports(
     tree: ast.Module, markers: tuple[object, ...]
-) -> dict[int, frozenset[str]]:
+) -> tuple[dict[int, frozenset[str]], dict[int, frozenset[str]]]:
     """Map each fresh Astichi scope node to the names it ``astichi_import``\\s.
 
     Issue 006 6c: when a fresh scope (an ``@astichi_insert``-decorated
@@ -659,6 +660,7 @@ def _collect_fresh_scope_imports(
     have no inner-scope rename to prevent.
     """
     imports_by_scope: dict[int, set[str]] = {}
+    bound_by_scope: dict[int, set[str]] = {}
     import_markers = [
         marker
         for marker in markers
@@ -667,7 +669,7 @@ def _collect_fresh_scope_imports(
         and marker.name_id is not None
     ]
     if not import_markers:
-        return {}
+        return {}, {}
     scope_map = AstichiScopeMap.from_tree(tree)
     for marker in import_markers:
         scope_node = scope_map.scope_for(marker.node).root
@@ -675,9 +677,12 @@ def _collect_fresh_scope_imports(
             continue
         assert marker.name_id is not None
         imports_by_scope.setdefault(id(scope_node), set()).add(marker.name_id)
-    return {
-        scope_id: frozenset(names) for scope_id, names in imports_by_scope.items()
-    }
+        if isinstance(marker.node, ast.Call) and boundary_explicit_bind_enabled(marker.node):
+            bound_by_scope.setdefault(id(scope_node), set()).add(marker.name_id)
+    return (
+        {scope_id: frozenset(names) for scope_id, names in imports_by_scope.items()},
+        {scope_id: frozenset(names) for scope_id, names in bound_by_scope.items()},
+    )
 
 
 def _raw_suffixed_name(node: ast.AST) -> str | None:
@@ -900,6 +905,7 @@ class _ScopeIdentityVisitor(ast.NodeVisitor):
         fresh_scope_nodes: tuple[ast.AST, ...],
         fresh_scope_local_bindings: dict[int, frozenset[str]] | None = None,
         fresh_scope_imported_names: dict[int, frozenset[str]] | None = None,
+        bound_imports_by_node: dict[int, frozenset[str]] | None = None,
         fresh_scope_trust_declarations: dict[int, frozenset[str]] | None = None,
         module_trust_declarations: frozenset[str] = frozenset(),
         synthetic_bindings: tuple[SyntheticBindingOccurrence, ...] = (),
@@ -911,6 +917,7 @@ class _ScopeIdentityVisitor(ast.NodeVisitor):
         self.fresh_scope_node_ids = {id(node) for node in fresh_scope_nodes}
         self.fresh_scope_local_bindings = fresh_scope_local_bindings or {}
         self.fresh_scope_imported_names = fresh_scope_imported_names or {}
+        self.bound_imports_by_node = bound_imports_by_node or {}
         self.fresh_scope_trust_declarations = fresh_scope_trust_declarations or {}
         self.scope_counter = count(2)
         self.collision_domain_counter = count(1)
@@ -931,8 +938,10 @@ class _ScopeIdentityVisitor(ast.NodeVisitor):
         # reuse one ancestor-resolution result.
         self.import_origin_scope_cache: dict[tuple[int, ScopeId, str], ScopeId] = {}
         self.function_imports: dict[tuple[int, str], ScopeId] = {}
+        self.bound_imports: dict[ScopeId, frozenset[str]] = {}
         self.reserved: set[tuple[str, int, ScopeId]] = set()
         self.function_locals: dict[int, frozenset[str]] = {}
+        self.function_owners: dict[int, ScopeId] = {}
         self.python_bindings = _ScopeBindingCollector().bindings_by_scope
         self.python_scope_bindings: dict[int, frozenset[str]] = {}
         self.python_scope_stack: list[frozenset[str]] = []
@@ -1059,7 +1068,20 @@ class _ScopeIdentityVisitor(ast.NodeVisitor):
             )
         )
 
-    def _reserve_import(self, name: str, owner: ScopeId | None) -> None:
+    def _reserve_import(
+        self, name: str, owner: ScopeId | None, *, explicit_pass: bool = False
+    ) -> None:
+        # A piece-wide import can be read in a sibling function. Reserve
+        # its actual owner in the domain of the read, even if no function
+        # import was recorded there. A pass alone also supplies a read.
+        domain = self._current_collision_domain()
+        if self.function_owners.get(domain) == self._current_scope():
+            if owner is not None and name in self.bound_imports.get(self._current_scope(), ()):
+                self.reserved.add((name, domain, owner))
+            # An authored local or parameter already owns its name. A
+            # pass-only free read needs a reservation against child writers.
+            if explicit_pass and name not in self.function_locals[domain]:
+                self.reserved.add((name, domain, self._current_scope()))
         # Free reads in a nested function must protect the binding against
         # capture in the declaring function as well. Stop at a local shadow.
         for domain in reversed(self.collision_domain_stack):
@@ -1076,7 +1098,9 @@ class _ScopeIdentityVisitor(ast.NodeVisitor):
         # Count a pass through an explicit function import as a real read,
         # including when it is the only read in the function.
         if is_call_to_marker(node, PASS) and node.args and isinstance(node.args[0], ast.Name):
-            self._reserve_import(node.args[0].id, None)
+            self._reserve_import(
+                node.args[0].id, None, explicit_pass=boundary_explicit_bind_enabled(node)
+            )
         for binding in self.synthetic_bindings_by_declaration_id.get(id(node), ()):
             scope_id = self._synthetic_binding_scope(binding)
             self.astichi_scope_synthetic_bindings_stack[-1][binding.raw_name] = (
@@ -1140,6 +1164,7 @@ class _ScopeIdentityVisitor(ast.NodeVisitor):
         try:
             if pushed_collision_domain:
                 self.function_locals[self._current_collision_domain()] = bindings
+                self.function_owners[self._current_collision_domain()] = self._current_scope()
             if is_class:
                 self.function_imports = previous.copy()
             if pushed_collision_domain or is_class:
@@ -1208,6 +1233,10 @@ class _ScopeIdentityVisitor(ast.NodeVisitor):
         self.astichi_scope_synthetic_bindings_stack.append({})
         imported = self.fresh_scope_imported_names.get(id(node), frozenset())
         self.astichi_scope_imports_stack.append(imported)
+        if imported:
+            self.bound_imports[self._current_scope()] = self.bound_imports_by_node.get(
+                id(node), frozenset()
+            )
         trusts = self.fresh_scope_trust_declarations.get(id(node), frozenset())
         self.astichi_scope_trusts_stack.append(trusts)
         return True

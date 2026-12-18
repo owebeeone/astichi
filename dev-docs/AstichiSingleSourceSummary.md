@@ -14,16 +14,19 @@ work.
 ## 1. Current snapshot
 
 - [Composition observation](../docs/reference/materialize-and-emit.md#observe-composition)
-  starts before identifier binding. `astichi.observe(consumer)` reports
-  simultaneous substitutions, the surviving block layout, lexical renames
-  and a detached executable. Origins link repeated insertions and explicit
-  forwarding. A late observer missed the double substitution found in
-  the [pilot](experiments/composition-observer/README.md). Retained names
-  now resolve pending demands only. A parent can redirect a child at the
-  insertion edge. Overlapping maps use one simultaneous rewrite on either
-  lower engine. Send a swap as one batch. See the
-  [requirements and limits](proposals/AstichiCompositionObserverRequirements.md).
-  The earlier independent review remains open.
+  starts before identifier binding. A [shared plan](../src/astichi/materialize/plan.py)
+  records which name and parameter occurrences a request selects, including
+  identity substitutions. Both engines apply a batch simultaneously. A native
+  overlay is usable only when its syntax agrees with the plan. Otherwise the
+  common implementation supplies the tree.
+- The immediate insertion owner supplies explicit forwarding. Retained
+  shells preserve the sequence of owners across builds. The generated AST
+  cache includes those owners in its key. Neither materialization nor
+  emission replays a combined list of earlier requests. Observers receive
+  selected occurrences linked to their predecessors and suppliers, the
+  surviving statement layout, lexical decisions and a detached executable.
+  See the [scope and limits](proposals/AstichiCompositionObserverRequirements.md).
+  The current changes await independent review.
 
 - A function's explicitly bound import reserves its resolved name in that
   function's hygiene domain. An inserted private writer cannot take the

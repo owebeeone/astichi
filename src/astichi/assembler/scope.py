@@ -1648,15 +1648,9 @@ class AssemblyScope:
             return False
 
         if identifier_bindings:
-            from astichi.materialize.api import (
-                _resolve_arg_identifiers,
-                _resolve_boundary_imports,
-                _resolve_boundary_passes,
-            )
+            from astichi.materialize.api import plan_identifiers
 
-            _resolve_arg_identifiers(tree, identifier_bindings)
-            _resolve_boundary_imports(tree, identifier_bindings)
-            _resolve_boundary_passes(tree, identifier_bindings)
+            tree.body = plan_identifiers(tree, identifier_bindings).tree.body
         if external_bindings:
             from astichi.lowering import apply_external_bindings
 

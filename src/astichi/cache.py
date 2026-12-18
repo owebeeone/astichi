@@ -25,6 +25,7 @@ from astichi.builder.graph import (
     IdentifierBinding,
     InstanceRecord,
 )
+from astichi.identifier_supply import IdentifierSupply, Supplies, shell_supplies
 from astichi.model.basic import BasicComposable
 
 _CACHE_FORMAT_VERSION = 1
@@ -207,7 +208,26 @@ def _composable_manifest(composable: BasicComposable) -> dict[str, Any]:
         "astichi_source_files": _astichi_source_file_manifest(composable.tree),
         "bound_externals": sorted(composable.bound_externals),
         "arg_bindings": list(composable.arg_bindings),
+        "identifier_owners": _identifier_owners(composable),
         "keep_names": sorted(composable.keep_names),
+    }
+
+
+def _identifier_owners(piece: BasicComposable) -> dict[str, Any]:
+    """A later insertion can distinguish owners with identical bound syntax."""
+    indices: dict[IdentifierSupply, int] = {}
+
+    def describe(supplies: Supplies) -> list[tuple[int, str, str, bool]]:
+        # Stable, local ordinals retain sharing across synthetic wrappers.
+        return [(indices.setdefault(s, len(indices)), s.key, s.target, s.inline) for s in supplies]
+
+    return {
+        "root": describe(piece._suppliers),
+        "shells": [
+            (index, describe(supplies))
+            for index, node in enumerate(ast.walk(piece.tree))
+            if (supplies := shell_supplies(node))
+        ],
     }
 
 

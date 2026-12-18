@@ -66,6 +66,13 @@ Within one function, parameters are still bindings in that function scope. If a
 builder-inserted body snippet binds the same spelling as a parameter, the body
 local can be renamed away from the parameter.
 
+A bound `astichi_pass` read also reserves its name against private
+writers inserted into the function. This applies when a piece-wide
+import was declared in a sibling function or at module level and the
+function uses that import. To share an assignment, declare the shared
+binding explicitly. A private assignment with the same spelling can
+receive a fresh name.
+
 ## Inserted parameters
 
 Function parameter holes extend the target function signature before body
@@ -173,7 +180,15 @@ ordering. Repeating an identical binding on the same piece is idempotent.
 After `x="y"` separate boundary inputs may both be spelled `y`. A later
 attempt to redirect this ambiguous spelling on the same piece raises
 `ValueError`. An enclosing piece can still redirect a child's explicit
-input when the child is inserted.
+input when the child is inserted. That choice belongs to the insertion's
+immediate owner. When a later build inserts into a saved shell, forwarding
+follows its owners from the inside out. If the inner owner binds `x` to
+`z` and its parent binds `z` to `y`, a newly inserted pass of `x` sees
+`y`. A wrapper carrying the same request cannot apply it twice.
+An unrelated sibling's binding cannot fill an open slot. Emitting and
+recompiling a partially bound result preserves the open demand. Binding
+at the root after distinct owners have been merged can be ambiguous.
+Supply the name on the intended piece before assembly in that case.
 
 Pin names with:
 

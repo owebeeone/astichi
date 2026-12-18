@@ -82,6 +82,30 @@ def test_generated_ast_cache_key_changes_for_semantic_inputs(tmp_path) -> None:
     assert changed_location.digest != key.digest
 
 
+def test_cache_distinguishes_staged_owners_with_identical_bound_trees(tmp_path) -> None:
+    cache = GeneratedAstCache(tmp_path)
+
+    def make(left: str, right: str):
+        stage = astichi.build()
+        for name, fn, slot in (("A", "first", left), ("B", "second", right)):
+            piece = astichi.compile(f"def {fn}():\n astichi_import({slot})\n astichi_hole(a)")
+            stage.add(name, piece.bind_identifier({slot: "y"}))
+        builder = astichi.build()
+        builder.add.Saved(stage.build())
+        builder.add.Leaf(astichi.compile("return astichi_pass(x)").bind_identifier(x="x"))
+        builder.Saved.A.a.add.Leaf()
+        builder.Saved.B.a.add.Leaf()
+        return builder
+
+    original = cache.key_for_builder_graph(make("x", "z").graph)
+    assert original == cache.key_for_builder_graph(make("x", "z").graph)
+    assert original != cache.key_for_builder_graph(make("z", "x").graph)
+    for first, second, expected in (("x", "z", (22, 11)), ("z", "x", (11, 22))):
+        ns = _exec_tree(make(first, second).to_executable_ast(cache=cache))
+        ns.update(x=11, y=22)
+        assert (ns["first"](), ns["second"]()) == expected
+
+
 def test_generated_ast_cache_manifest_mismatch_misses(tmp_path) -> None:
     cache = GeneratedAstCache(tmp_path)
     builder = _builder()

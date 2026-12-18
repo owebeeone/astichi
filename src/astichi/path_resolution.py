@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import ast
+from collections import deque
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 from astichi.asttools import (
@@ -19,6 +21,7 @@ from astichi.lowering.markers import (
     defaulted_block_hole_name,
     strip_identifier_suffix,
 )
+from astichi.identifier_supply import IdentifierSupply, Supplies, shell_supplies
 from astichi.model.semantics import SemanticSingleton
 from astichi.lowering.parameters import param_hole_name
 from astichi.shell_refs import (
@@ -382,6 +385,18 @@ class AddressableShell:
 
     ref_path: RefPath
     body: list[ast.stmt]
+    # New inputs to a saved shell cross the original insertion edges
+    # from the innermost owner outwards, just as in a single build.
+    supply_chain: tuple[Supplies, ...] = ()
+
+    def forwarding_steps(self, root: Supplies) -> Iterator[Supplies]:
+        """A synthetic wrapper can carry the very same request as its root."""
+        used: set[IdentifierSupply] = set()
+        for owner in (*self.supply_chain, root):
+            fresh = tuple(s for s in owner if s not in used)
+            if fresh:
+                used.update(fresh)
+                yield fresh
 
 
 class ShellPathResolution:
@@ -449,16 +464,20 @@ class ShellIndex:
         matches: dict[RefPath, list[AddressableShell]] = {
             (): [AddressableShell(ref_path=(), body=tree.body)]
         }
-        for node in ast.walk(tree):
-            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                continue
-            info = extract_block_insert_shell(node, phase="build")
-            if info is None or info.ref_path is None:
-                continue
-            ref_path = normalize_ref_path(info.ref_path)
-            matches.setdefault(ref_path, []).append(
-                AddressableShell(ref_path=ref_path, body=node.body)
-            )
+        pending: deque[tuple[ast.AST, tuple[Supplies, ...]]] = deque([(tree, ())])
+        while pending:
+            node, chain = pending.popleft()
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                info = extract_block_insert_shell(node, phase="build")
+                if info is not None:
+                    if supplies := shell_supplies(node):
+                        chain = (supplies, *chain)
+                    if info.ref_path is not None:
+                        ref_path = normalize_ref_path(info.ref_path)
+                        matches.setdefault(ref_path, []).append(
+                            AddressableShell(ref_path, node.body, chain)
+                        )
+            pending.extend((child, chain) for child in ast.iter_child_nodes(node))
         return cls(
             _matches_by_ref={
                 ref_path: tuple(shells)

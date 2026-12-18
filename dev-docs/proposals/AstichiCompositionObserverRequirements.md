@@ -2,6 +2,23 @@
 
 Implementation scope, 18 December 2026
 
+## Shared binding plan
+
+The approved correction covers Astichi's Python and native specialization,
+composition and hygiene, plus the Astichi Lean consumer. YIDL and Lifecycle
+remain read-only. Record the affected occurrences at selection, including
+identity substitutions. Apply a batch simultaneously. Resolve forwarding at
+the owning insertion, before merging scopes. Retain predecessor links and
+the supplier of each forwarding operation. Preserve links through supported
+copies and reject missing history before publishing a result. A native
+specialization must realize the same decisions as the common resolver.
+
+Lean must check the supplied decisions against the requested substitutions
+and the observed layout. Source alone cannot certify a cross-piece binding.
+Exercise the review counterexamples against independent expected values,
+including after serialization, and deliberately break a binding link.
+This scope does not include a proof of the allocator or arbitrary Python.
+
 ## Decision under test
 
 Can an optional consumer compose mathematical fragments using the same
@@ -68,20 +85,63 @@ requirements below also guide extension beyond this first supported set.
    declaration links, order, execution and Lean results. Do not accept a
    fallback as independent evidence for native code it did not exercise.
 
-## First implementation
+## Implementation status
+
+The resolver now records selections on a private tree before changing
+names. An insertion carries a supplier identity independently of its
+spelling. The observer exports operation numbers and occurrence paths,
+including separate links for the previous use and the supplier. The
+native specialization is checked against the same plan. When its syntax
+differs, both engines use the common result. This checks the public
+engine behaviour. It leaves the native optimization itself unproved.
 
 The [public observation context](../../docs/reference/materialize-and-emit.md#observe-composition)
 tracks eager name and parameter substitutions and the realized block
 layout for a single result. It checks the identity link on the live and
 normalized trees. The [producer tests](../../tests/test_observation.py)
-reintroduce the original replay fault before hygiene. The Astichi Lean
-consumer has an independent parity fixture in `examples/composition.py`
-in its own repo.
+exercise replay, lost origins, forwarding across builds and attempts
+to complete a session recursively. The Astichi Lean consumer has an
+independent parity fixture in `examples/composition.py` in its own repo.
+
+Saved shells retain enclosing requests in order. A synthetic wrapper can
+carry the same request as its root. The resolver applies that request
+only once. The [cache regression](../../tests/test_generated_ast_cache.py)
+exchanges two owners with identical bound trees. The second build used
+to return the first executable. Including ownership in the manifest
+separates those builds while preserving a hit for an equivalent rebuild.
 
 The larger requirements still include definition-time events for every
 hole kind, fallback selection, empty contributions, and supplier graphs.
 Only the surviving block layout is reconstructed here. The consumer
 checks individual assemblies. A general proof of the producer remains open.
+
+### Separate finding about existing block placement
+
+Both the baseline and the current implementation fail the following
+case on both engines, without any identifier binding or observer.
+
+```python
+import astichi
+
+first = astichi.build()
+first.add.Host(astichi.compile("def fn():\n astichi_hole(a)"))
+first.add.Child(astichi.compile("astichi_hole(b)"))
+first.Host.a.add.Child()
+second = astichi.build()
+second.add.Saved(first.build())
+second.add.Leaf(astichi.compile("return 42"))
+second.Saved.Host.Child.b.add.Leaf()
+second.to_executable_ast()
+```
+
+The second build accepts the address but materialization reports the
+mandatory hole `b` is unresolved. Shell indexing can see the child inside
+the ordinary function. Target replacement walks direct shell statements
+and misses this child. This blocks this particular staged insertion.
+It does not block forwarding along edges that are actually placed.
+A separate placement change should align traversal with the shell index
+and check that each address receives its contribution exactly once.
+This correction leaves general target placement unchanged.
 
 ## First experiment
 

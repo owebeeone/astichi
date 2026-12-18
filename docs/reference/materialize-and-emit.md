@@ -24,10 +24,17 @@ Use a fresh consumer after a failure. Callback trees are detached copies.
 
 | Callback | Evidence available at this point |
 |---|---|
-| `bind_identifiers(batch)` | The input tree and simultaneous substitutions. Each origin is a batch number and input AST path. A new forwarding operation can name its predecessor. |
+| `bind_identifiers(batch)` | The input tree, `batch.requests` and the selected occurrences in `batch.substitutions`. Each origin is an operation number and input AST path. |
 | `compose(layout)` | Normalized syntax before hygiene, ordered statement placements and input occurrences with their surviving origins. Reused blocks have distinct insertion numbers. |
 | `rename(decisions)` | The live lexical choices for those occurrences, including their scope, collision domain, ordinal, binding role and emitted spelling where available. |
 | `finish(executable)` | A separate executable for the final comparison. The consumer returns the result to the caller. |
+
+A batch applies its requests simultaneously. An explicit identity request
+selects only the occurrences that actually belong to that request. A
+substitution's `predecessor` links to an earlier origin of the same
+occurrence. Its `supplier` names the operation supplying a forwarded
+binding at the insertion edge. A parent can supply the name without
+having an earlier occurrence in the child. The two links are independent.
 
 An operation can involve inputs that never reach the selected result.
 Use the surviving placements and links in `compose` to identify them.
@@ -35,13 +42,24 @@ The layout describes block insertions. Expression, signature and clause
 insertions are already realized. This interface does not reconstruct their
 intermediate operations. Session history is local and is never serialized.
 Recompiling emitted code starts a fresh observation of the emitted input.
-Native lowering and Python lowering share materialization. A simultaneous
-swap or chain uses the common tree resolver because native overlays apply
-one name at a time.
+Python and native lowering use the same identifier plan. An overlapping
+map uses the common rewrite. For other maps a native overlay can supply
+the tree only if its syntax agrees with that plan. Running in native mode
+therefore also exercises the shared implementation.
+
+Start observation on the original input. A previous `.materialize()` can
+erase the history needed for replay. Such input is refused. An empty
+external bind, a supported external substitution or a keep-name change
+preserves the links within the session.
+
+The generated AST cache distinguishes the ownership of requests on
+saved shells. Two equal pieces of intermediate source can resolve a later
+insertion differently. A cached executable has no observation history.
+Use the original inputs to obtain evidence.
 
 Missing history for a bound piece, already lowered assembler output,
 unrolling and explicit builder supplier wiring raise `ValueError`. The
-observer supports changed `ast.Name` and `ast.arg` occurrences. It rejects
+observer supports selected `ast.Name` and `ast.arg` occurrences. It rejects
 changes to definition names, import strings and keyword labels outside
 that vocabulary. Ordinary builds need no observer or extra package.
 

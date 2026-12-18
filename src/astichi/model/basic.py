@@ -8,9 +8,9 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from astichi.asttools import clone_ast
+from astichi.identifier_supply import Supplies
 from astichi.diagnostics import format_astichi_error
 from astichi.lowering import RecognizedMarker, apply_external_bindings, recognize_markers
-from astichi.lowering.markers import ARG_IDENTIFIER, strip_identifier_suffix
 from astichi.model.composable import Composable
 from astichi.model.external_values import (
     external_value_to_source,
@@ -62,6 +62,10 @@ class BasicComposable(Composable):
     # without rewriting source (the source-level counterpart of a
     # `__astichi_keep__` suffix). Additive across pipeline passes.
     keep_names: frozenset[str] = field(default_factory=frozenset)
+    # Composite history is retained for hygiene. Only names supplied by
+    # this owner can be forwarded into a newly inserted child.
+    _suppliers: Supplies = field(default=(), compare=False, repr=False)
+    _history_erased: bool = field(default=False, repr=False, compare=False)
     _lower_template: LowerTemplateBinding | None = field(
         default=None,
         repr=False,
@@ -135,24 +139,37 @@ class BasicComposable(Composable):
         """Return the identifier-arg resolutions as a plain dict."""
         return dict(self.arg_bindings)
 
+    def _carry_observation(
+        self, result: BasicComposable, external: Mapping[str, object] | None = None
+    ) -> BasicComposable:
+        from astichi.observation import current_observation
+
+        if (session := current_observation()) is not None:
+            session.carry(self, result, external)
+        return result
+
     def __deepcopy__(self, memo):
         """Deep-copy composable state while sharing unpicklable native handles."""
         from copy import deepcopy
 
-        return BasicComposable(
-            tree=deepcopy(self._stored_tree(), memo),
-            origin=self.origin,
-            markers=deepcopy(self.markers, memo),
-            classification=deepcopy(self.classification, memo),
-            demand_ports=deepcopy(self.demand_ports, memo),
-            supply_ports=deepcopy(self.supply_ports, memo),
-            inventory=deepcopy(self.inventory, memo),
-            bound_externals=deepcopy(self.bound_externals, memo),
-            arg_bindings=deepcopy(self.arg_bindings, memo),
-            keep_names=deepcopy(self.keep_names, memo),
-            _lower_template=self._lower_template,
-            _already_materialized=self._already_materialized,
-            _executable_handoff_pending=self._executable_handoff_pending,
+        return self._carry_observation(
+            BasicComposable(
+                tree=deepcopy(self._stored_tree(), memo),
+                origin=self.origin,
+                markers=deepcopy(self.markers, memo),
+                classification=deepcopy(self.classification, memo),
+                demand_ports=deepcopy(self.demand_ports, memo),
+                supply_ports=deepcopy(self.supply_ports, memo),
+                inventory=deepcopy(self.inventory, memo),
+                bound_externals=deepcopy(self.bound_externals, memo),
+                arg_bindings=deepcopy(self.arg_bindings, memo),
+                keep_names=deepcopy(self.keep_names, memo),
+                _lower_template=self._lower_template,
+                _already_materialized=self._already_materialized,
+                _executable_handoff_pending=self._executable_handoff_pending,
+                _history_erased=self._history_erased,
+                _suppliers=self._suppliers,
+            )
         )
 
     def _tree_for_emit_or_materialize(self) -> ast.Module:
@@ -179,8 +196,6 @@ class BasicComposable(Composable):
 
         tree = clone_ast(self._tree_for_emit_or_materialize())
         _reify_scope_keep_metadata_for_emit(tree)
-        if self.arg_bindings:
-            _apply_emitted_arg_bindings(tree, dict(self.arg_bindings))
         return emit_source(tree, provenance=provenance)
 
     def emit_commented(self) -> str:
@@ -246,11 +261,9 @@ class BasicComposable(Composable):
 
         resolved = _resolve_bindings(mapping, values)
         if not resolved:
-            return _rebuild_composable(
-                tree=clone_ast(self.tree),
-                origin=self.origin,
-                bound_externals=self.bound_externals,
-            )
+            from copy import deepcopy
+
+            return deepcopy(self)
 
         bind_external_demands = {
             port.name
@@ -285,16 +298,21 @@ class BasicComposable(Composable):
 
         native = _try_native_bind(self, resolved)
         if native is not None:
-            return native
+            return self._carry_observation(native, resolved)
 
         rebound_tree = clone_ast(self.tree)
         apply_external_bindings(rebound_tree, resolved)
-        return _rebuild_composable(
-            tree=rebound_tree,
-            origin=self.origin,
-            bound_externals=frozenset(set(self.bound_externals) | set(resolved)),
-            arg_bindings=self.arg_bindings,
-            keep_names=self.keep_names,
+        return self._carry_observation(
+            _rebuild_composable(
+                tree=rebound_tree,
+                origin=self.origin,
+                bound_externals=frozenset(set(self.bound_externals) | set(resolved)),
+                arg_bindings=self.arg_bindings,
+                history_erased=self._history_erased,
+                suppliers=self._suppliers,
+                keep_names=self.keep_names,
+            ),
+            resolved,
         )
 
     def with_keep_names(
@@ -327,13 +345,17 @@ class BasicComposable(Composable):
             return self
         native = _try_native_keep_names(self, new_keep_names)
         if native is not None:
-            return native
-        return _rebuild_composable(
-            tree=clone_ast(self.tree),
-            origin=self.origin,
-            bound_externals=self.bound_externals,
-            arg_bindings=self.arg_bindings,
-            keep_names=new_keep_names,
+            return self._carry_observation(native)
+        return self._carry_observation(
+            _rebuild_composable(
+                tree=clone_ast(self.tree),
+                origin=self.origin,
+                bound_externals=self.bound_externals,
+                arg_bindings=self.arg_bindings,
+                history_erased=self._history_erased,
+                suppliers=self._suppliers,
+                keep_names=new_keep_names,
+            )
         )
 
     def bind_identifier(
@@ -370,8 +392,15 @@ class BasicComposable(Composable):
             for port in _binding_demand_ports(self)
             if port.is_identifier_demand()
         }
-        existing = dict(self.arg_bindings)
+        previous = {s.key: s.target for s in self._suppliers}
+        existing = previous.copy()
         for key, value in resolved.items():
+            if any(
+                k == key and (k not in previous or v != previous[k]) for k, v in self.arg_bindings
+            ):
+                raise ValueError(
+                    f"ambiguous binding for {key!r} across owners; bind the intended piece before merging"
+                )
             # Re-bind detection must precede the demand-port check:
             # eager `__astichi_arg__` rewrite removes the suffix slot
             # from the tree after the first bind, so a second bind of
@@ -403,15 +432,14 @@ class BasicComposable(Composable):
                 )
             existing[key] = value
 
-        merged = tuple(sorted(existing.items()))
-        previous = dict(self.arg_bindings)
+        merged = tuple(sorted(set(self.arg_bindings) | set(existing.items())))
         resolved = {k: v for k, v in resolved.items() if k not in previous}
         if not resolved:
             return self
         # A previous eager rewrite may have collapsed an authored input and
         # an emitted output to the same spelling. They cannot safely be
         # separated by applying another boundary rewrite to the merged tree.
-        collisions = resolved.keys() & previous.values()
+        collisions = resolved.keys() & {value for _, value in self.arg_bindings}
         if collisions and any(
             port.name in collisions and port.is_identifier_demand()
             and port.sources != frozenset({"arg"})
@@ -421,46 +449,33 @@ class BasicComposable(Composable):
                 f"ambiguous sequential binding for {sorted(collisions)!r}: "
                 "supply overlapping identifiers in one bind_identifier call"
             )
+        from astichi.materialize.api import plan_identifiers
         from astichi.observation import current_observation
 
         observation = current_observation()
-        # Native overlays are sequential. For a swap or chain, use the
-        # shared simultaneous rewrite on the original lowered tree.
+
+        plan = plan_identifiers(self._tree_for_emit_or_materialize(), resolved)
+        # The native overlay is a candidate implementation of the same
+        # plan. Never publish an overlay that selected a different occurrence.
+        suppliers = self._suppliers + plan.supplies()
         overlapping = any(k != v and v in resolved for k, v in resolved.items())
-        native = None if overlapping else _try_native_bind_identifier(self, resolved, merged)
-        if native is not None:
-            if observation is not None:
-                observation.bound(self, native, resolved)
-            return native
-
-        rebound_tree = clone_ast(self._tree_for_emit_or_materialize())
-        from astichi.materialize.api import (
-            _resolve_arg_identifiers,
-            _resolve_boundary_imports,
-            _resolve_boundary_passes,
-        )
-
-        # Eagerly rewrite `__astichi_arg__` suffix slots into their
-        # resolved identifiers. Previously these were left in the tree
-        # and only substituted at materialize time via `arg_bindings`;
-        # that lazy form broke merge-time validators that read the raw
-        # kwarg text (e.g. repeatedly instantiating a parameterized
-        # `astichi_funcargs(field__astichi_arg__=...)` payload for
-        # distinct fields collided on `field__astichi_arg__` in the
-        # duplicate-keyword check before resolution was consulted).
-        # An emitted suffix target may itself be an import source.
-        _resolve_boundary_imports(rebound_tree, resolved)
-        _resolve_boundary_passes(rebound_tree, resolved)
-        _resolve_arg_identifiers(rebound_tree, resolved)
-        result = _rebuild_composable(
-            tree=rebound_tree,
-            origin=self.origin,
-            bound_externals=self.bound_externals,
-            arg_bindings=merged,
-            keep_names=self.keep_names,
-        )
+        result = None
+        if not overlapping:
+            candidate = _try_native_bind_identifier(self, resolved, merged, suppliers)
+            if candidate is not None and plan.accepts(candidate._tree_for_emit_or_materialize()):
+                result = candidate
+        if result is None:
+            result = _rebuild_composable(
+                tree=plan.tree,
+                origin=self.origin,
+                bound_externals=self.bound_externals,
+                arg_bindings=merged,
+                keep_names=self.keep_names,
+                history_erased=self._history_erased,
+                suppliers=suppliers,
+            )
         if observation is not None:
-            observation.bound(self, result, resolved)
+            observation.bound(self, result, plan)
         return result
 
 
@@ -598,6 +613,7 @@ def _try_native_bind(
             workspace=workspace,
             bound_externals=frozenset(set(piece.bound_externals) | set(resolved)),
             arg_bindings=piece.arg_bindings,
+            suppliers=piece._suppliers,
             keep_names=piece.keep_names,
         )
     finally:
@@ -608,6 +624,7 @@ def _try_native_bind_identifier(
     piece: BasicComposable,
     resolved: Mapping[str, str],
     merged: tuple[tuple[str, str], ...],
+    suppliers: Supplies,
 ) -> BasicComposable | None:
     if not resolved:
         return None
@@ -648,6 +665,7 @@ def _try_native_bind_identifier(
             workspace=workspace,
             bound_externals=piece.bound_externals,
             arg_bindings=merged,
+            suppliers=suppliers,
             keep_names=piece.keep_names,
         )
     finally:
@@ -672,6 +690,8 @@ def _try_native_keep_names(
         bound_externals=piece.bound_externals,
         arg_bindings=piece.arg_bindings,
         keep_names=keep_names,
+        _history_erased=piece._history_erased,
+        _suppliers=piece._suppliers,
         _lower_template=piece._lower_template,
         _already_materialized=piece._already_materialized,
     )
@@ -781,6 +801,7 @@ def _native_reproject_specialized(
     bound_externals: frozenset[str],
     arg_bindings: tuple[tuple[str, str], ...],
     keep_names: frozenset[str],
+    suppliers: Supplies,
 ) -> BasicComposable:
     from astichi.hygiene import analyze_names
     from astichi.lower_engine import ensure_current_native_surface_bundle
@@ -839,6 +860,8 @@ def _native_reproject_specialized(
         bound_externals=bound_externals,
         arg_bindings=arg_bindings,
         keep_names=keep_names,
+        _history_erased=piece._history_erased,
+        _suppliers=suppliers,
         _lower_template=lower_template,
     )
 
@@ -858,6 +881,8 @@ def _rebuild_composable(
     arg_bindings: tuple[tuple[str, str], ...] = (),
     keep_names: frozenset[str] = frozenset(),
     already_materialized: bool = False,
+    history_erased: bool = False,
+    suppliers: Supplies = (),
 ) -> BasicComposable:
     from astichi.hygiene import analyze_names
 
@@ -896,6 +921,8 @@ def _rebuild_composable(
         keep_names=keep_names,
         _lower_template=lower_template,
         _already_materialized=already_materialized,
+        _history_erased=history_erased,
+        _suppliers=suppliers,
     )
 
 
@@ -948,46 +975,3 @@ def _register_lower_template(
         origin=origin,
         fallback_binding=lower_template,
     )
-
-
-def _apply_emitted_arg_bindings(tree: ast.AST, bindings: dict[str, str]) -> None:
-    """Rewrite resolved ``__astichi_arg__`` slots before source emission."""
-    if not bindings:
-        return
-
-    class _Resolver(ast.NodeTransformer):
-        def _resolve(self, name: str) -> str:
-            base, marker = strip_identifier_suffix(name)
-            if marker is not ARG_IDENTIFIER:
-                return name
-            return bindings.get(base, name)
-
-        def visit_FunctionDef(self, node: ast.FunctionDef) -> ast.AST:
-            node.name = self._resolve(node.name)
-            return self.generic_visit(node)
-
-        def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> ast.AST:
-            node.name = self._resolve(node.name)
-            return self.generic_visit(node)
-
-        def visit_ClassDef(self, node: ast.ClassDef) -> ast.AST:
-            node.name = self._resolve(node.name)
-            return self.generic_visit(node)
-
-        def visit_Name(self, node: ast.Name) -> ast.AST:
-            node.id = self._resolve(node.id)
-            return node
-
-        def visit_arg(self, node: ast.arg) -> ast.AST:
-            node.arg = self._resolve(node.arg)
-            return self.generic_visit(node)
-
-        def visit_keyword(self, node: ast.keyword) -> ast.AST:
-            # Issue 005 §1 extension: call-site keyword-argument names
-            # are identifier positions too. `keyword.arg is None` is the
-            # `**mapping` splat, which has no identifier to resolve.
-            if node.arg is not None:
-                node.arg = self._resolve(node.arg)
-            return self.generic_visit(node)
-
-    _Resolver().visit(tree)
