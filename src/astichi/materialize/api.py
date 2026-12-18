@@ -1526,6 +1526,7 @@ def build_merge(
                 )
             _replace_targets_in_tree(
                 trees[inst_name],
+                shell_index=shell_indexes[inst_name],
                 block_replacements=scoped_block_replacements,
                 expr_replacements=scoped_expr_replacements,
                 param_replacements=scoped_param_replacements,
@@ -3967,6 +3968,7 @@ def _elif_target_names_in_chain(stmt: ast.If) -> tuple[str, ...]:
 def _replace_targets_in_tree(
     tree: ast.Module,
     *,
+    shell_index: ShellIndex,
     block_replacements: dict[tuple[RefPath, str], list[_BlockContribution]],
     expr_replacements: dict[tuple[RefPath, str], list[_ExpressionInsert]],
     param_replacements: dict[tuple[RefPath, str], list[_ParamContribution]],
@@ -3974,7 +3976,7 @@ def _replace_targets_in_tree(
 ) -> None:
     """Apply target replacements keyed by ``(shell_ref_path, hole_name)``."""
 
-    def _apply_to_body(body: list[ast.stmt], current_ref: RefPath) -> list[ast.stmt]:
+    def _apply_to_body(body: list[ast.stmt], current_ref: RefPath) -> None:
         local_block = {
             target_name: contributions
             for (ref_path, target_name), contributions in block_replacements.items()
@@ -3996,28 +3998,23 @@ def _replace_targets_in_tree(
             if ref_path == current_ref
         }
         if local_block or local_expr or local_param:
-            body = _replace_targets_in_body(
+            body[:] = _replace_targets_in_body(
                 body,
                 block_replacements=local_block,
                 expr_replacements=local_expr,
                 param_replacements=local_param,
             )
         if local_elif:
-            body = _append_elif_insert_shells(
+            body[:] = _append_elif_insert_shells(
                 body,
                 elif_replacements=local_elif,
             )
-        for stmt in body:
-            info = extract_block_insert_shell(stmt, phase="materialize")
-            if info is None or not isinstance(
-                stmt, (ast.FunctionDef, ast.AsyncFunctionDef)
-            ):
-                continue
-            next_ref = info.ref_path if info.ref_path is not None else current_ref
-            stmt.body = _apply_to_body(stmt.body, next_ref)
-        return body
 
-    tree.body = _apply_to_body(tree.body, ())
+    # Each local transformer stops at insert shells. Visit the shells the
+    # resolver actually indexed once, without chasing newly inserted code.
+    _apply_to_body(tree.body, ())
+    for ref_path, body in shell_index.nested_bodies:
+        _apply_to_body(body, ref_path)
 
 
 @dataclass(frozen=True)

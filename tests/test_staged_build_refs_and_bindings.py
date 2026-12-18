@@ -556,6 +556,34 @@ def test_v3_spine_stage_built_import_demand_bound_later() -> None:
     assert namespace["result"] == 12
 
 
+def test_nested_saved_shells_receive_only_their_addressed_contribution() -> None:
+    first = astichi.build()
+    first.add.Host(_piece("""
+        def fn(flag):
+            if flag:
+                astichi_hole(left)
+            else:
+                astichi_hole(right)
+    """))
+    first.add.Left(_piece("astichi_hole(slot)"))
+    first.add.Right(_piece("astichi_hole(slot)"))
+    first.Host.left.add.Left()
+    first.Host.right.add.Right()
+
+    second = astichi.build()
+    second.add.Saved(first.build())
+    second.add.Yes(_piece("return 42"))
+    second.add.No(_piece("return 17"))
+    second.Saved.Host.Left.slot.add.Yes()
+    second.Saved.Host.Right.slot.add.No()
+    for _ in range(2):
+        tree = second.to_executable_ast()
+        assert sum(isinstance(node, ast.Return) for node in ast.walk(tree)) == 2
+        ns = {}
+        exec(compile(tree, "<nested>", "exec"), ns)
+        assert (ns["fn"](True), ns["fn"](False)) == (42, 17)
+
+
 def test_v3_spine_descendant_ref_paths_survive_stage_boundary() -> None:
     stage1 = astichi.build()
     stage1.add.Root(_piece("astichi_hole(body)\n"))

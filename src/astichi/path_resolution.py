@@ -458,15 +458,19 @@ class ShellIndex:
     """Addressable-shell index for one AST tree."""
 
     _matches_by_ref: dict[RefPath, tuple[AddressableShell, ...]]
+    # Placement uses the original live bodies, including anonymous shells
+    # which share their parent's address but are not separate lookup targets.
+    nested_bodies: tuple[tuple[RefPath, list[ast.stmt]], ...]
 
     @classmethod
     def from_tree(cls, tree: ast.Module) -> "ShellIndex":
         matches: dict[RefPath, list[AddressableShell]] = {
             (): [AddressableShell(ref_path=(), body=tree.body)]
         }
-        pending: deque[tuple[ast.AST, tuple[Supplies, ...]]] = deque([(tree, ())])
+        bodies: list[tuple[RefPath, list[ast.stmt]]] = []
+        pending: deque[tuple[ast.AST, RefPath, tuple[Supplies, ...]]] = deque([(tree, (), ())])
         while pending:
-            node, chain = pending.popleft()
+            node, ref_path, chain = pending.popleft()
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 info = extract_block_insert_shell(node, phase="build")
                 if info is not None:
@@ -477,8 +481,10 @@ class ShellIndex:
                         matches.setdefault(ref_path, []).append(
                             AddressableShell(ref_path, node.body, chain)
                         )
-            pending.extend((child, chain) for child in ast.iter_child_nodes(node))
+                    bodies.append((ref_path, node.body))
+            pending.extend((child, ref_path, chain) for child in ast.iter_child_nodes(node))
         return cls(
+            nested_bodies=tuple(bodies),
             _matches_by_ref={
                 ref_path: tuple(shells)
                 for ref_path, shells in matches.items()
@@ -551,7 +557,7 @@ class ShellIndex:
         """
         aliased = dict(self._matches_by_ref)
         aliased[()] = (AddressableShell(ref_path=(), body=body),)
-        return ShellIndex(_matches_by_ref=aliased)
+        return ShellIndex(_matches_by_ref=aliased, nested_bodies=self.nested_bodies)
 
 
 def shell_index_with_root_transparency(

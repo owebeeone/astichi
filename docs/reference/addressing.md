@@ -52,6 +52,11 @@ Rules:
 
 - A descendant path must resolve to **exactly one** preserved shell on the
   addressed instance.
+- A saved shell stays addressable inside an ordinary function or branch.
+  For example, `builder.Saved.Host.Child.b.add.Leaf()` fills `Child.b`
+  even if the host inserted `Child` inside a function in an earlier build.
+  A sibling shell with a hole called `b` receives no contribution from
+  this edge.
 - Stage-built composables expose their preserved build root name as the first
   descendant segment. Use the full path (`Pipeline.Root...`), not a
   root-elided shortcut (`Pipeline...`).

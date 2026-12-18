@@ -115,10 +115,14 @@ hole kind, fallback selection, empty contributions, and supplier graphs.
 Only the surviving block layout is reconstructed here. The consumer
 checks individual assemblies. A general proof of the producer remains open.
 
-### Separate finding about existing block placement
+### Nested placement in a later build
 
-Both the baseline and the current implementation fail the following
-case on both engines, without any identifier binding or observer.
+The user authorised a placement correction followed by independent
+review of the paired implementation. The scope includes Astichi block
+target selection, placement and regression tests, plus Astichi Lean
+integration evidence and review records. YIDL and Lifecycle stay
+read-only. The previous implementation failed this case on both engines,
+without any identifier binding or observer.
 
 ```python
 import astichi
@@ -134,14 +138,13 @@ second.Saved.Host.Child.b.add.Leaf()
 second.to_executable_ast()
 ```
 
-The second build accepts the address but materialization reports the
-mandatory hole `b` is unresolved. Shell indexing can see the child inside
-the ordinary function. Target replacement walks direct shell statements
-and misses this child. This blocks this particular staged insertion.
-It does not block forwarding along edges that are actually placed.
-A separate placement change should align traversal with the shell index
-and check that each address receives its contribution exactly once.
-This correction leaves general target placement unchanged.
+The second build must place the return once, so calling `fn()` yields
+42. Placement must use the same shell bodies as address resolution,
+including shells under ordinary functions and control flow. A sibling
+with the same hole name must remain independent. Extra synthetic shells
+introduced by this very replacement cannot become new targets. A shell
+without a reference retains its enclosing path. Observation must agree
+with the ordinary build and preserve binding evidence on the new input.
 
 ## First experiment
 
