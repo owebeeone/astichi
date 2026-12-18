@@ -89,6 +89,17 @@ work.
   completed marker (`bound=True`) and an open marker of that name. This
   covers recompiled source, where the history of the first bind is gone.
   An owner around the scope can still redirect what it holds.
+- [`tests/reference`](../tests/reference) is an independent reference
+  for composition. A small model states pieces, requests and builder
+  actions with no Astichi import. Its evaluator computes the expected
+  outcome and the ordered owners of every boundary read. The tests
+  render each assembly, run it on both engines and compare values,
+  observed routes, default selections and supply sites. Generated
+  families cover chains of renaming owners, nested defaults and a
+  writer beside a reader. Known differences are strict expected
+  failures. Run `python -m tests.reference.survey` for the full report
+  and `ASTICHI_REFERENCE_FULL=1` for every chain in the suite. The
+  rules and the open findings are in Astichi Lean `dev-docs`.
 - `bind_identifier()` and `arg_names=` raise `ValueError` when a request
   selects no declaration, and the whole batch is refused. The one known
   case is `astichi_import(name, outer_bind=True)` inside a function,
