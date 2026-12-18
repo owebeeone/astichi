@@ -48,3 +48,42 @@ the flag alone as authoritative in the affected configuration.
 non-matrix subprocess, compare descriptor construction across engines and
 add a focused parity regression if confirmed. No engine or test changes are
 authorised by this finding.
+
+## F2. Direct executable AST disagrees with the emitted lambda
+
+**Confirmed on the standalone path.** At Astichi revision `2cd743b`,
+with CPython 3.14.3 and the Python lower engine, a standalone record
+sort produced different results through two public paths. The same
+discrepancy occurred in the YIDL validation environment.
+
+```python
+import ast
+from types import SimpleNamespace
+import astichi
+
+piece = astichi.compile(
+    "people = sorted(ctx.records(Users), key=lambda item: item.rank)",
+    keep_names=("sorted", "Users", "ctx"),
+)
+for tree in (ast.parse(piece.emit(provenance=False)), piece.to_executable_ast()):
+    ctx = SimpleNamespace(records=lambda _: [
+        SimpleNamespace(rank=2), SimpleNamespace(rank=1)
+    ])
+    env = {"Users": "Users", "ctx": ctx}
+    exec(compile(tree, "sort-example", "exec"), env)
+    print([person.rank for person in env["people"]])
+```
+
+The emitted version returned `[1, 2]`. The executable AST changed the name
+read in the lambda body while leaving its formal parameter unchanged.
+It raised `NameError` on the first key lookup.
+
+**Impact and scope.** This blocks using the input projection to certify
+that standalone executable AST. YIDL's actual emitted operation retained
+the original parameter and references. The validation adapter checks that
+the entire operation matches the composable tree before applying the proof.
+The discrepancy therefore did not block that path.
+
+**Separate follow-up.** Compare binder and use-site renaming during
+standalone materialization and add a parity fixture exercising the lambda.
+The Lean experiment leaves the production engines unchanged.

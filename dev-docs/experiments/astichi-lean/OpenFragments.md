@@ -1,5 +1,9 @@
 # Astichi Lean · Open fragments
 
+For record-processing operations, the [record projection](RecordEffects.md)
+uses a separate input and result type. The scalar guard rules below apply
+only to setter blocks.
+
 **Result.** Lean checked the guard while its transaction index and its statement
 hole were both unbound. The same theorem applied after inserting a comparison,
 then another open fragment, then two ordered statements. The proof covers

@@ -30,7 +30,9 @@ These remain proposals, not current behavior:
   for the restricted experiment.
   The [guard experiment](experiments/astichi-lean/README.md) records proof scope,
   reproducible checks and outstanding limitations.
-  See the separate [fallback metadata finding](proposals/AstichiLeanFindings.md).
+  A later [record-order and graph traversal experiment](experiments/astichi-lean/RecordEffects.md)
+  adds a typed projection for a second application.
+  See the separate [fallback metadata and lambda findings](proposals/AstichiLeanFindings.md).
 - [Python 3.11 compatibility plan](proposals/Python311CompatibilityPlan.md) and
   [short design](proposals/Python311CompatibilityDesign.md): scope narrowed by
   the user on 2026-10-14 to same-version provenance and explicit 3.11 skips for

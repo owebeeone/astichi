@@ -8,6 +8,7 @@ import json
 
 import astichi
 from astichi.asttools import shapes
+from record_effects import Records
 
 from translate import (
     Translation,
@@ -59,11 +60,20 @@ class Fragment:
     history: bool = True
     translation: Translation = field(init=False)
     issues: list[str] = field(init=False)
+    records: Records | None = field(init=False)
 
     def __post_init__(self):
         identifier(self.name)
         self.translation = Translation(self.source)
         self.issues = list(self.translation.issues)
+        self.records = Records.inspect(self.name, self.piece.tree)
+        if self.records:
+            # A record projection cannot be substituted for a scalar setter block.
+            self.issues = ["record domain, unavailable as a scalar block"]
+            if self.records.remaining:
+                self.issues.append("partial projection, unmodelled record effects")
+            if self.records.limitation:
+                self.issues.append(self.records.limitation)
         self.notes = (
             []
             if self.history
@@ -130,6 +140,10 @@ class Fragment:
             args = ast.unparse(ast.parse(self.source).body[0].args)
             record += f"\ndef params_{self.name} : List String := {strings([args] if args else [])}"
         if self.issues:
+            if self.records:
+                record += "\n" + self.records.lean()
+                if not self.records.remaining:
+                    return record + f"\ndef effects_{self.name} := {self.name}.inputs"
             return record + f"\ndef effects_{self.name} := unknown source_{self.name}"
         return record + "\n" + self.translation.definition(self.name)
 
