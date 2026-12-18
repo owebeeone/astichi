@@ -33,14 +33,11 @@ class IdentifierPlan:
         # Definition names, aliases and keyword labels live on their owner node.
         self.field_sites: dict[str, list[ast.AST]] = {}
 
-    def supplies(self) -> Supplies:
+    def _declaring(self) -> dict[str, list[ast.AST]]:
         # A request is justified by the actual marker operands / suffix slots.
         # Reads rewritten by an import do not themselves declare the import.
-        guarded: set[ast.AST] = set()
         declarations: set[ast.AST] = set()
         for node in ast.walk(self.tree):
-            if defaulted_block_hole_name(node) is not None:
-                guarded.update(ast.walk(node))
             if (isinstance(node, ast.Call) and node.args
                     and (is_call_to_marker(node, PASS) or is_call_to_marker(node, IMPORT))):
                 declarations.add(node.args[0])
@@ -49,6 +46,19 @@ class IdentifierPlan:
             key = selected.source.removesuffix("__astichi_arg__")
             if node in declarations or key != selected.source:
                 sites.setdefault(key, []).append(node)
+        return sites
+
+    def declarations(self) -> frozenset[TreePath]:
+        """Paths of the occurrences that declare a request, for an observer."""
+        declaring = {node for nodes in self._declaring().values() for node in nodes}
+        return frozenset(path for path, node in _walk(self.tree) if node in declaring)
+
+    def supplies(self) -> Supplies:
+        guarded: set[ast.AST] = set()
+        for node in ast.walk(self.tree):
+            if defaulted_block_hole_name(node) is not None:
+                guarded.update(ast.walk(node))
+        sites = self._declaring()
         result = []
         for key, name in self.requests:
             sources = sites.get(key, [])

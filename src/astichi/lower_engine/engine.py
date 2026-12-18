@@ -27,7 +27,7 @@ from astichi.lower_engine.materialization import (
     MaterializationPlan,
     build_materialization_plan,
 )
-from astichi.lower_engine.package_v2 import LowerTemplatePackageV2
+from astichi.lower_engine.package_v2 import DEFAULT_RECORD_FLAG, LowerTemplatePackageV2
 from astichi.lower_engine.registry import SurfaceRegistry
 from astichi.lower_engine.snapshots import structural_snapshot
 from astichi.lower_engine.templates import (
@@ -116,6 +116,13 @@ class LowerEngine:
                 owner_path=spec.code_owner_parts,
                 semantic_summary=spec.semantic_summary,
                 resource_name=spec.resource_name,
+                flags=(
+                    (DEFAULT_RECORD_FLAG,)
+                    if getattr(
+                        getattr(spec.projection_record, "payload", None), "has_default", False
+                    )
+                    else ()
+                ),
                 template_record_id=record_id.index,
             )
             locators.append(
@@ -565,9 +572,10 @@ class LowerEngine:
         state: AssemblyState,
     ) -> tuple[MaterializationOperation, ...]:
         edge_targets = {edge.target_record_id for edge in state.edges}
-        fallback_records: list[tuple[int, RecordId]] = []
+        replaced: list[tuple[object, str]] = []
+        candidates: list[tuple[str, RecordId]] = []
         for record_id in state.indexes.by_inventory_kind.get("hole.block", ()):
-            if record_id in edge_targets or record_id in state.dead_records:
+            if record_id in state.dead_records:
                 continue
             occurrence = self.occurrence(state, record_id.occurrence_id)
             if not occurrence.live:
@@ -577,8 +585,20 @@ class LowerEngine:
             payload = getattr(projection, "payload", None)
             if not bool(getattr(payload, "has_default", False)):
                 continue
-            locator = self.locator_for_record(state, record_id)
-            fallback_records.append((locator.ast_path.count("/"), record_id))
+            path = self.locator_for_record(state, record_id).ast_path
+            if record_id in edge_targets:
+                replaced.append((record_id.occurrence_id, f"{path}/"))
+            else:
+                candidates.append((path, record_id))
+        # A default inside a replaced default was discarded with it.
+        fallback_records: list[tuple[int, RecordId]] = [
+            (path.count("/"), record_id)
+            for path, record_id in candidates
+            if not any(
+                occurrence_id == record_id.occurrence_id and path.startswith(outer)
+                for occurrence_id, outer in replaced
+            )
+        ]
         return tuple(
             MaterializationOperation(
                 operation_key="astichi.operation.splice_body_at_marker",

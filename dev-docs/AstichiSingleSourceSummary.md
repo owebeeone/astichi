@@ -59,6 +59,21 @@ work.
   inserted reader only while the default is selected. Replacing the
   default leaves the enclosing function's reads and parameters as
   authored. See the [placement regressions](../tests/test_fallback_forwarding.py).
+- Observation places every physical use on its own path. One edge that
+  fills the same target in two places records two insertions. A sole root
+  saved again keeps its path on the new wrapper, so a later fill lands
+  under the default it replaces. Insert shells that arrive in recompiled
+  source are placed when the piece is registered. A piece's evidence is
+  indexed again after its own splices, before an edge overlay copies it.
+  Only declarations are reported as supply sites. An edge overlay that
+  redirects a child's already bound read is refused under observation.
+  The ordinary build of that assembly is unchanged.
+- Both lower plans discard a default nested in a replaced default. The
+  native package marks a defaulted block hole with the `has_default`
+  record flag, so `describe()` and the lower plan agree with the native
+  plan when compilation is deferred. The Python package writes the same
+  flag. [Native tests](../tests/test_native_engine_occurrence_store.py)
+  cover this in a clean process without the test matrix.
 - `bind_identifier()` and `arg_names=` raise `ValueError` when a request
   selects no declaration, and the whole batch is refused. The one known
   case is `astichi_import(name, outer_bind=True)` inside a function,

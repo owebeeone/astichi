@@ -1168,6 +1168,7 @@ def build_merge(
             if do_unroll or resolved_graph.assigns or resolved_graph.identifier_bindings:
                 raise ValueError("observation does not yet cover unrolling or supplier wiring")
             observation.attach(source_composable, tree)
+            observation.adopt(tree)
         # Each registration is a separate physical use, even of one bound
         # object. Its requests must not answer for another use around it.
         suppliers, issued = reissue(tree, source_composable._suppliers)
@@ -1566,6 +1567,12 @@ def build_merge(
                 getattr(node, "_astichi_conditional", ()) for node in ast.walk(trees[inst_name])
             ):
                 BranchSelection(trees[inst_name]).settle(observation)
+            if observation is not None:
+                # An edge overlay copies this piece's evidence by path. Index
+                # the tree as it is now, with the new shells in place.
+                observation.remember(
+                    instance_records[inst_name].composable, trees[inst_name], detach=False
+                )
 
     root_names = list(resolved_graph.root_names)
 
@@ -1591,7 +1598,7 @@ def build_merge(
             )
         )
 
-        if observation is not None:
+        if observation is not None and not hasattr(merged_body[-1], "_astichi_insertion"):
             merged_body[-1]._astichi_insertion = root_insertion
 
     merged_tree = ast.Module(body=merged_body, type_ignores=[])
@@ -2029,6 +2036,10 @@ def _wrap_in_root_scope(
         copy_body=False,
     )
     attach_supplies(shell, supplies)
+    if outer_shell is not None and hasattr(outer_shell, "_astichi_insertion"):
+        # The collapsed root was itself a physical use. A later fill of
+        # this shell must be placed under it, beside what it already holds.
+        shell._astichi_insertion = outer_shell._astichi_insertion
     return [hole, shell]
 
 
@@ -2851,8 +2862,17 @@ class _HoleReplacementTransformer(
                 copy_body=copy_body,
             )
             attach_supplies(shell, contrib.supplies)
-            if contrib.insertion:
-                shell._astichi_insertion = contrib.insertion
+            insertion = contrib.insertion
+            if insertion and copy_body:
+                from astichi.observation import current_observation
+
+                observation = current_observation()
+                if observation is not None:
+                    insertion = observation.replicate(
+                        shell, insertion, contrib.source_instance, hole_name, contrib.order
+                    )
+            if insertion:
+                shell._astichi_insertion = insertion
             result.append(shell)
         return result
 

@@ -1057,3 +1057,91 @@ def test_native_default_selection_matches_lower_plan(
     )["materialization"]
     assert native["operation_stream"] == python["operation_stream"]
     assert native["debug_views"]["fallback_operation_count"] == (1 if filled else 2)
+
+
+_NESTED_DEFAULTS = (
+    "with astichi_hole(a) as astichi_fallback:\n"
+    " with astichi_hole(b) as astichi_fallback:\n  y = 2"
+)
+
+
+@pytest.mark.parametrize("replaced", [False, True])
+def test_native_plan_discards_a_default_inside_a_replaced_default(
+    monkeypatch: pytest.MonkeyPatch, replaced: bool,
+) -> None:
+    if load_native_extension(required=False) is None:
+        pytest.skip("native engine extension is not built")
+
+    monkeypatch.setenv("ASTICHI_LOWER_ENGINE", "native")
+    scope = AssemblyScope(astichi.build())
+    scope.add("Root", astichi.compile(_NESTED_DEFAULTS))
+    if replaced:
+        scope.apply(require_one(scope.find_candidates(
+            as_composable(astichi.compile("pass"), build_name="Replacement"), name="a",
+        )))
+    native = scope.native_lower_materialization_snapshot()
+    python = scope.lower_structural_snapshot(
+        materialization_plan=scope.lower_materialization_plan()
+    )["materialization"]
+    assert native["operation_stream"] == python["operation_stream"]
+    # Replacing the outer default discards the inner one with it.
+    selected = [
+        op for op in native["operation_stream"] if op["captures"].get("fallback_selected")
+    ]
+    assert len(selected) == (0 if replaced else 2)
+    for plan in (native, python):
+        assert plan["debug_views"].get("fallback_operation_count", 0) == len(selected)
+
+
+_PRODUCTION_DEFAULTS = '''
+import astichi
+from astichi.assembler import AssemblyScope, as_composable, require_one
+
+SIBLINGS = (
+    "with astichi_hole(a) as astichi_fallback:\\n x = 1\\n"
+    "with astichi_hole(b) as astichi_fallback:\\n y = 2"
+)
+NESTED = (
+    "with astichi_hole(a) as astichi_fallback:\\n"
+    " with astichi_hole(b) as astichi_fallback:\\n  y = 2"
+)
+for source, filled, expected in [
+    (SIBLINGS, False, 2), (SIBLINGS, True, 1), (NESTED, False, 2), (NESTED, True, 0),
+]:
+    piece = astichi.compile(source)
+    assert [hole.has_default for hole in piece.describe().holes] == [True, True]
+    scope = AssemblyScope(astichi.build())
+    scope.add("Root", piece)
+    if filled:
+        scope.apply(require_one(scope.find_candidates(
+            as_composable(astichi.compile("pass"), build_name="Replacement"), name="a",
+        )))
+    native = scope.native_lower_materialization_snapshot()
+    python = scope.lower_structural_snapshot(
+        materialization_plan=scope.lower_materialization_plan()
+    )["materialization"]
+    assert native["operation_stream"] == python["operation_stream"], (source, filled)
+    for plan in (native, python):
+        assert plan["debug_views"].get("fallback_operation_count", 0) == expected, (source, filled)
+print("ok")
+'''
+
+
+def test_default_status_survives_production_native_projection() -> None:
+    # The dual-engine test matrix parses every template up front. Production
+    # defers that, so run the same comparison in a clean native process.
+    if load_native_extension(required=False) is None:
+        pytest.skip("native engine extension is not built")
+    import os
+    import subprocess
+    import sys
+
+    env = {key: value for key, value in os.environ.items() if not key.startswith("ASTICHI_")}
+    env["ASTICHI_LOWER_ENGINE"] = "native"
+    env["PYTHONPATH"] = os.pathsep.join(path for path in sys.path if path)
+    result = subprocess.run(
+        [sys.executable, "-B", "-c", _PRODUCTION_DEFAULTS],
+        env=env, capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.strip() == "ok"

@@ -72,6 +72,9 @@ pub(crate) struct LocatorRow {
     pub(crate) materialization_anchor_id: usize,
 }
 
+/// Record flag for a block hole that carries an authored default suite.
+const DEFAULT_FLAG: &str = "has_default";
+
 #[derive(Clone)]
 pub(crate) struct RecordRow {
     pub(crate) has_default: bool,
@@ -372,6 +375,10 @@ impl PackageBuilder {
                     .unwrap_or(""),
             )?;
             kwargs.set_item("template_record_id", row.template_record_id)?;
+            if row.has_default {
+                // The projection can run before any syntax tree exists.
+                kwargs.set_item("flags", (DEFAULT_FLAG,))?;
+            }
             instance.call_method("add_record", (), Some(&kwargs))?;
         }
 
@@ -961,7 +968,12 @@ impl PackageBuilder {
         let list = PyList::empty(py);
         for row in &self.records {
             let item = PyDict::new(py);
-            item.set_item("flags", Vec::<String>::new())?;
+            let flags: Vec<&str> = if row.has_default {
+                vec![DEFAULT_FLAG]
+            } else {
+                Vec::new()
+            };
+            item.set_item("flags", flags)?;
             item.set_item("inventory_kind", &self.strings[row.inventory_kind_id])?;
             item.set_item("locator_id", row.locator_id)?;
             item.set_item("operation_key", "")?;

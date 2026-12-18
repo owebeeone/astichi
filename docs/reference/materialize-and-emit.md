@@ -55,6 +55,13 @@ only source of `cost="price"`, an inserted outer read resumes at `cost`
 and can receive a binding from an enclosing owner. Another live source
 for that same request on that same owner keeps the forwarding in force.
 
+`layout.supplies` lists declarations only. A read that a request renamed
+is not a supply. One edge that fills the same target in two places gives
+two insertions with different paths. A later fill of a saved root is
+placed under the default it replaces, however often the root was saved.
+An insert shell in recompiled source becomes an insertion of the new
+observation when its piece is registered in a build.
+
 Each registration of a bound piece in a build is a separate owner, even
 when one bound object is registered twice. Nesting that object inside
 itself gives the reader two owners in order, innermost first. Their

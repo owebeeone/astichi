@@ -89,6 +89,11 @@ class LocatorRow:
     materialization_anchor_id: int
 
 
+# A block hole with an authored default suite. Both engines write this so a
+# projection made before any syntax tree exists still knows about the default.
+DEFAULT_RECORD_FLAG = "has_default"
+
+
 @dataclass(frozen=True, slots=True)
 class RecordRow:
     template_record_id: int

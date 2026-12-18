@@ -2008,6 +2008,8 @@ fn append_selected_defaults(
     list: &Bound<'_, PyList>,
 ) -> PyResult<usize> {
     let mut selected = Vec::new();
+    let mut replaced: Vec<(usize, String)> = Vec::new();
+    let mut candidates = Vec::new();
     let targets: BTreeSet<_> = state.edges.iter().map(|edge| edge.target_record).collect();
     for key in state
         .indexes
@@ -2017,15 +2019,29 @@ fn append_selected_defaults(
         .flatten()
     {
         let occurrence = state.occurrence(key.occurrence_index)?;
-        if !occurrence.live || state.dead_records.contains(key) || targets.contains(key) {
+        if !occurrence.live || state.dead_records.contains(key) {
             continue;
         }
         let record = template_record_for_key(engine, state, *key)?;
-        if record.has_default {
-            let path = engine
-                .template(occurrence.template_index)?
-                .locator_ast_path(record.locator_id)?;
-            selected.push((std::cmp::Reverse(path.matches('/').count()), *key));
+        if !record.has_default {
+            continue;
+        }
+        let path = engine
+            .template(occurrence.template_index)?
+            .locator_ast_path(record.locator_id)?;
+        if targets.contains(key) {
+            replaced.push((key.occurrence_index, format!("{path}/")));
+        } else {
+            candidates.push((path.to_string(), *key));
+        }
+    }
+    for (path, key) in candidates {
+        // A default inside a replaced default was discarded with it.
+        let discarded = replaced.iter().any(|(occurrence_index, outer)| {
+            *occurrence_index == key.occurrence_index && path.starts_with(outer.as_str())
+        });
+        if !discarded {
+            selected.push((std::cmp::Reverse(path.matches('/').count()), key));
         }
     }
     selected.sort_unstable();

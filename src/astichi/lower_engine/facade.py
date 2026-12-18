@@ -32,6 +32,7 @@ from astichi.lower_engine.package_extract import (
     extract_unroll_marker_specs,
 )
 from astichi.lower_engine.package_v2 import (
+    DEFAULT_RECORD_FLAG,
     LowerTemplatePackageV2,
     MarkerRow,
     RecordRow,
@@ -1015,6 +1016,7 @@ def _record_projection_row(
         "surface_key": package._string(row.surface_key_id),
         "resource_name": resource_name if resource_name is not None else "",
         "inventory_kind": package._string(row.inventory_kind_id),
+        "flags": list(row.flags),
     }
 
 
@@ -1251,9 +1253,13 @@ def _projection_payload_for_native_record(
             return HoleInventoryPayload(
                 port=_native_demand_port(name, PARAMETER, PARAMETER_HOLE_ORIGIN)
             )
+        # Deferred compilation projects records before a tree exists, so
+        # the package states the default itself.
         return HoleInventoryPayload(
             port=port,
-            has_default=kind == "hole.block" and isinstance(node, ast.With),
+            has_default=kind == "hole.block" and (
+                isinstance(node, ast.With) or DEFAULT_RECORD_FLAG in row.get("flags", ())
+            ),
         )
     if kind == "external.bind":
         return PortInventoryPayload(

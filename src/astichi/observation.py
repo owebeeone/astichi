@@ -170,6 +170,8 @@ class Observation[T]:
         self._closed = False
         self._steps: dict[Origin, Substitution] = {}
         self._supply_by_key: dict[tuple[int, str], IdentifierSupply] = {}
+        # A read renamed by a request is not one of its declarations.
+        self._declared: set[Origin] = set()
         self._placements: dict[int, dict[TreePath, tuple[InsertionPath, tuple[Origin, ...]]]] = {}
         self.insertions: list[Insertion] = []
         # Holding the pieces also prevents id reuse during the build.
@@ -224,6 +226,7 @@ class Observation[T]:
         for supply in result._suppliers[len(source._suppliers) :]:
             self._suppliers[supply] = self._count
             self._supply_by_key[self._count, supply.key] = supply
+        self._declared.update(Origin(self._count, path) for path in plan.declarations())
         self._record(source._tree_for_emit_or_materialize(), plan, links)
         self._pieces[id(result)] = result, links
         self._placements[id(result)] = self._placements.get(id(source), {})
@@ -387,6 +390,50 @@ class Observation[T]:
             self._closed = False
         return prefix
 
+    def adopt(self, tree: ast.AST) -> None:
+        """Place the insert shells that fresh source brings with it.
+
+        A recompiled assembly still shows its insertions. They have no
+        history in this session, so each one becomes a physical use here.
+        A synthetic root wrapper is an address and stays unplaced.
+        """
+        from astichi.path_resolution import ROOT_SCOPE_HOLE_PREFIX, extract_block_insert_shell
+
+        shells = []
+        for node in ast.walk(tree):
+            if (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and not hasattr(node, "_astichi_insertion")):
+                info = extract_block_insert_shell(node, phase="build")
+                if info is not None and not info.target_name.startswith(ROOT_SCOPE_HOLE_PREFIX):
+                    shells.append((node, info))
+        # Innermost first. Each enclosing use then prefixes what it holds.
+        for node, info in reversed(shells):
+            source = str(info.ref_path[-1]) if info.ref_path else node.name
+            self.place(node, source, info.target_name, info.order)
+
+    def replicate(
+        self, shell: ast.AST, original: InsertionPath, source: str, target: str, order: int
+    ) -> InsertionPath:
+        """Another target filled by the same edge is another physical use.
+
+        The copied statements keep their binding origins. Everything placed
+        with or inside the first use moves under a serial of its own.
+        """
+        self._check()
+        event = Insertion(len(self.insertions), source, target, order)
+        self.insertions.append(event)
+        prefix = (*original[:-1], event.serial)
+        size = len(original)
+        for node in ast.walk(shell):
+            path = getattr(node, "_astichi_insertion", ())
+            if path[:size] == original:
+                node._astichi_insertion = (*prefix, *path[size:])
+        if callback := getattr(self._observer, "insert", None):
+            self._closed = True
+            callback(event)
+            self._closed = False
+        return prefix
+
     def retract(self, node: ast.AST, count: int) -> None:
         """Return to the original binding. Keep the declined edge as evidence."""
         # Drop attempts that depended on an output that no longer exists.
@@ -431,7 +478,7 @@ class Observation[T]:
             while origin is not None:
                 route.add(origin)
                 step = self._steps[origin]
-                if step.supplier is None:
+                if step.supplier is None and origin in self._declared:
                     key = step.source_name.removesuffix("__astichi_arg__")
                     declared = self._declaration(site, origin.operation, key)
                     if declared is not None:
@@ -500,6 +547,7 @@ def observe[T](observer: Observer[T]) -> Iterator[Observation[T]]:
         session._pieces.clear()
         session._suppliers.clear()
         session._supply_by_key.clear()
+        session._declared.clear()
         session._steps.clear()
         session._placements.clear()
         _active.reset(token)

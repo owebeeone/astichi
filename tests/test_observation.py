@@ -384,3 +384,197 @@ def test_reused_layer_reports_each_physical_owner_once(staged: bool) -> None:
     assert reader.insertion[: len(declined.owner)] == declined.owner
     assert {site.owner for site in layout.supplies} == {declined.owner, applied.owner}
     assert len({site.origin for site in layout.supplies}) == 1  # one bound template
+
+
+def test_only_a_declaration_is_reported_as_a_supply() -> None:
+    observer = Recorder()
+    with astichi.observe(observer) as session:
+        b = astichi.build()
+        b.add.Host(astichi.compile(
+            "def fn():\n astichi_import(x)\n temp = x\n astichi_hole(a)"
+        ).bind_identifier(x="y"))
+        b.add.Read(astichi.compile("return astichi_pass(x, outer_bind=True)"))
+        b.Host.a.add.Read()
+        session.finish(b.build())
+
+    layout = observer.layout
+    assert layout is not None
+    # The import declares the request. The read it renames supplies nothing.
+    (site,) = layout.supplies
+    assert site.origin.path[-3:] == ("value", "args", 0)
+    (reader,) = [entry for entry in layout.inputs if entry.forwarding]
+    assert reader.forwarding[0].applied and reader.forwarding[0].owner == site.owner
+
+
+def test_one_edge_expanding_twice_is_two_physical_uses() -> None:
+    # A saved copy of this assembly cannot be registered again. Its two
+    # shells would share one descendant address.
+    class Events(Recorder):
+        def __init__(self) -> None:
+            super().__init__()
+            self.insertions: list = []
+
+        def insert(self, event) -> None:
+            self.insertions.append(event)
+
+    observer = Events()
+    with astichi.observe(observer) as session:
+        b = astichi.build()
+        b.add.Host(astichi.compile(
+            "def fn(flag):\n if flag:\n  astichi_hole(a)\n else:\n  astichi_hole(a)"
+        ))
+        b.add.Layer(astichi.compile(
+            "with astichi_hole(load) as astichi_fallback:\n"
+            " temp = astichi_pass(x)\nastichi_hole(inner)"
+        ).bind_identifier(x="y"))
+        b.Host.a.add.Layer()
+        b.add.Read(astichi.compile("return astichi_pass(x, outer_bind=True)"))
+        b.Layer.inner.add.Read()
+        piece = b.build()
+        assert session.finish(piece) == ast.unparse(piece.to_executable_ast())
+
+    layout = observer.layout
+    assert layout is not None
+    assert tuple(observer.insertions) == layout.insertions
+    assert [event.source for event in layout.insertions].count("Layer") == 2
+    # Each arm holds its own copy of the layer, its default and its reader.
+    first, second = layout.fallbacks
+    assert first.selected and second.selected and first.insertion != second.insertion
+    one, two = [entry for entry in layout.inputs if entry.forwarding]
+    assert one.insertion != two.insertion
+    assert one.forwarding[0].origin == two.forwarding[0].origin  # one template
+    owners = [entry.forwarding[0].owner for entry in (one, two)]
+    assert owners == [first.insertion, second.insertion]
+    assert [entry.insertion[: len(owner)] for entry, owner in zip((one, two), owners)] == owners
+    assert [site.owner for site in layout.supplies] == owners
+    serials = [path for entry in layout.inputs for path in [entry.insertion]]
+    assert all(len(set(path)) == len(path) for path in serials)
+
+
+@pytest.mark.parametrize("keep", [False, True])
+def test_edge_overlay_keeps_evidence_on_the_spliced_tree(keep: bool) -> None:
+    overlay = {"keep_names": {"q"}} if keep else {}
+
+    observer = Recorder()
+    with astichi.observe(observer) as session:
+        first = astichi.build()
+        first.add.M(astichi.compile("astichi_hole(a)\nif True:\n return 1"))
+        b = astichi.build()
+        b.add.Fn(astichi.compile("def fn():\n astichi_hole(top)"))
+        b.add.Saved(first.build())
+        b.add.Leaf(astichi.compile("with astichi_hole(f) as astichi_fallback:\n return 2"))
+        b.Saved.M.a.add.Leaf()
+        b.Fn.top.add.Saved(**overlay)
+        session.finish(b.build())
+    layout = observer.layout
+    assert layout is not None
+    (gate,) = layout.fallbacks
+    (leaf,) = [event.serial for event in layout.insertions if event.source == "Leaf"]
+    # The default arrived with Leaf, like the return it holds.
+    assert gate.insertion[-1] == leaf
+    assert gate.insertion in [placed.insertion for placed in layout.statements]
+
+    observer = Recorder()
+    with astichi.observe(observer) as session:
+        b = astichi.build()
+        b.add.Fn(astichi.compile("def fn():\n astichi_hole(top)"))
+        b.add.Piece(astichi.compile(
+            "astichi_hole(b)\nv = astichi_pass(y, outer_bind=True)\nreturn astichi_pass(x)"
+        ).bind_identifier(x="y"))
+        b.add.Extra(astichi.compile("z = 4"))
+        b.Piece.b.add.Extra()
+        b.Fn.top.add.Piece(**overlay)
+        session.finish(b.build())
+    layout = observer.layout
+    assert layout is not None
+    # Only the return was renamed. The unrelated read of y has no origin.
+    assert [entry.name for entry in layout.inputs if entry.origin is not None] == ["y"]
+    assert [entry.name for entry in layout.inputs].count("y") == 2
+
+
+@pytest.mark.parametrize("wrappers", [0, 1, 2])
+def test_late_fill_stays_under_a_collapsed_root(wrappers: int) -> None:
+    observer = Recorder()
+    with astichi.observe(observer) as session:
+        b = astichi.build()
+        b.add.Host(astichi.compile(
+            "def fn():\n with astichi_hole(load) as astichi_fallback:\n"
+            "  temp = astichi_pass(x)\n astichi_hole(a)"
+        ).bind_identifier(x="y"))
+        b.add.Read(astichi.compile("return astichi_pass(x, outer_bind=True)"))
+        b.Host.a.add.Read()
+        target = b.Host
+        for name in ("Mid", "Final")[:wrappers]:
+            saved = b.build()
+            b = astichi.build()
+            getattr(b.add, name)(saved)
+            target = getattr(b, name)  # a sole root is addressed directly
+        b.add.Replace(astichi.compile("pass"))
+        target.load.add.Replace()
+        piece = b.build()
+        assert session.finish(piece) == ast.unparse(piece.to_executable_ast())
+
+    layout = observer.layout
+    assert layout is not None
+    (gate,) = layout.fallbacks
+    (replacement,) = gate.replacements
+    assert not gate.selected
+    # The replacement belongs to the same physical use as the default it replaces.
+    assert replacement[:-1] == gate.insertion
+    assert layout.insertions[replacement[-1]].target == "load"
+    (reader,) = [entry for entry in layout.inputs if entry.forwarding]
+    assert reader.name == "x" and not reader.forwarding[0].applied
+    assert reader.insertion[: len(reader.forwarding[0].owner)] == reader.forwarding[0].owner
+
+
+@pytest.mark.parametrize("provenance", [False, True])
+@pytest.mark.parametrize("builds", [1, 2])
+def test_recompiled_replacement_shell_is_placed_under_its_hole(
+    provenance: bool, builds: int
+) -> None:
+    first = astichi.build()
+    first.add.Host(astichi.compile(
+        "def fn():\n with astichi_hole(a) as astichi_fallback:\n  return 0"
+    ))
+    first.add.Replace(astichi.compile("return 42"))
+    first.Host.a.add.Replace()
+    text = first.build().emit(provenance=provenance)
+
+    observer = Recorder()
+    with astichi.observe(observer) as session:
+        piece = astichi.compile(text, source_kind="astichi-emitted")
+        for name in ("Other", "Again")[:builds]:
+            b = astichi.build()
+            getattr(b.add, name)(piece)
+            piece = b.build()
+        session.finish(piece)
+    ns: dict[str, object] = {}
+    exec(compile(piece.to_executable_ast(), "<fn>", "exec"), ns)
+    assert ns["fn"]() == 42
+
+    layout = observer.layout
+    assert layout is not None
+    (gate,) = layout.fallbacks
+    (replacement,) = gate.replacements
+    assert not gate.selected
+    # The visible shell is a use of its own, placed under the hole it fills.
+    assert replacement[:-1] == gate.insertion
+    assert layout.insertions[replacement[-1]].target == "a"
+
+
+def test_edge_redirect_of_a_bound_child_read_is_refused_not_unlinked() -> None:
+    # The redirect is a derivation of the child's earlier binding. Observation
+    # has no forwarding step for it yet, so it refuses instead of dropping the link.
+    def assemble():
+        b = astichi.build()
+        b.add.Top(astichi.compile("def fn():\n astichi_hole(v)"))
+        b.add.H(astichi.compile("astichi_import(x)\nastichi_hole(a)"))
+        b.add.Child(astichi.compile("return astichi_pass(slot)").bind_identifier(slot="x"))
+        b.H.a.add.Child()
+        b.Top.v.add.H(arg_names={"x": "renamed"})
+        return b.build()
+
+    assert ast.unparse(assemble().to_executable_ast()).endswith("return renamed")
+    with astichi.observe(Recorder()):
+        with pytest.raises(ValueError, match="unexpected identifier substitution"):
+            assemble()
