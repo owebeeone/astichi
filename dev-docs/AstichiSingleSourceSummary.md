@@ -50,8 +50,20 @@ work.
   assembly, a later fill and either cache warm-up order give the same
   result as separately bound pieces. Each observed attempt records the
   use whose request the build applied. One instance placed at several
-  sibling sites still shares one copy. The other open review findings on
-  fallback imports, insertion paths and the native plan are unchanged.
+  sibling sites still shares one copy. The open review findings on
+  insertion paths and the native plan are unchanged.
+- Import declarations are collected through ordinary conditionals, loops
+  and definitions, so binding one always selects it. A default suite is
+  its own owner. A declaration anywhere inside it, including in a nested
+  function or class, renames uses in that suite only and supplies an
+  inserted reader only while the default is selected. Replacing the
+  default leaves the enclosing function's reads and parameters as
+  authored. See the [placement regressions](../tests/test_fallback_forwarding.py).
+- `bind_identifier()` and `arg_names=` raise `ValueError` when a request
+  selects no declaration, and the whole batch is refused. The one known
+  case is `astichi_import(name, outer_bind=True)` inside a function,
+  which already reads the enclosing name. Such a bind used to be accepted,
+  rename nothing and still supply inserted readers.
 
 - A function's explicitly bound import reserves its resolved name in that
   function's hygiene domain. An inserted private writer cannot take the

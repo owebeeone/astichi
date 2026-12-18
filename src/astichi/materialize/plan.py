@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 from dataclasses import dataclass
 
+from astichi.diagnostics import format_astichi_error
 from astichi.identifier_supply import IdentifierSupply, Supplies
 from astichi.lowering.markers import IMPORT, PASS, defaulted_block_hole_name, is_call_to_marker
 from astichi.materialize.branches import Forward
@@ -51,6 +52,19 @@ class IdentifierPlan:
         result = []
         for key, name in self.requests:
             sources = sites.get(key, [])
+            if not sources:
+                # Nothing was renamed, so nothing here can answer for the
+                # request. Granting it anyway would supply inserted readers
+                # from a declaration that does not exist.
+                raise ValueError(
+                    format_astichi_error(
+                        "materialize",
+                        f"cannot bind identifier `{key}`: no declaration accepts "
+                        f"the binding to `{name}`",
+                        hint="an `astichi_import(name, outer_bind=True)` inside a function "
+                        "already reads the enclosing name; bind the piece that declares it",
+                    )
+                )
             conditional = any(n in guarded for n in sources)
             supply = IdentifierSupply(key, name, key in self.inline, conditional)
             if conditional:

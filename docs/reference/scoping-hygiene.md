@@ -233,6 +233,16 @@ into the class can then use `astichi_import(x, outer_bind=True)` to read
 `renamed` inside the class writes the class attribute and leaves the
 enclosing function's value alone.
 
+A declaration counts wherever it stands in its piece, including under an
+ordinary conditional or loop. A fallback suite is the exception. Its
+declarations belong to that suite alone. See
+[marker-holes.md](marker-holes.md).
+
+`bind_identifier()` raises `ValueError` when a name has no declaration
+that accepts the binding, and applies none of that call's bindings.
+`astichi_import(name, outer_bind=True)` inside a function is such a case.
+It already reads the enclosing name, so bind the piece that declares it.
+
 An explicit function import also reserves its resolved spelling for the
 function. Suppose `fn` declares `astichi_import(x)` bound to `renamed`,
 then a body hole, then `return x`. A piece that inserts its own private

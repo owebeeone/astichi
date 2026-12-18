@@ -840,7 +840,8 @@ def _rewrite_identifier_demands_in_body(
 
 
 def _declared_import_like_names_in_body(body: list[ast.stmt]) -> frozenset[str]:
-    names = set(_declared_imports_in_body(body))
+    # This surface has no separate pass over default suites.
+    names = set(_declared_imports_in_body(body, defaults=True))
     for statement in body:
         for node in ast.walk(statement):
             if not isinstance(node, ast.Call) or not is_astichi_funcargs_call(node):
@@ -5369,19 +5370,33 @@ def _find_astichi_shell_nodes(
 
 
 class _DefinitionImports(_SkipInsertShellVisitorWithClassMixin, ast.NodeVisitor):
-    """Find ordinary definitions within one insertion, stopping at child shells."""
+    """Find the import declarations of one insertion, stopping at child shells.
 
-    def __init__(self) -> None:
+    A declaration counts wherever it stands in the suite, including under
+    an ordinary conditional or loop and inside an ordinary definition.
+    A default suite is a separate owner. Its declarations exist only
+    while that default is selected, so they never belong to the code
+    around it.
+    """
+
+    def __init__(self, *, defaults: bool) -> None:
         self.names: set[str] = set()
+        self._defaults = defaults
+        self._function = False
 
-    def include(self, statement: ast.stmt, *, function: bool = False) -> None:
-        info = boundary_import_statement(statement)
+    def visit_Expr(self, node: ast.Expr) -> None:
+        info = boundary_import_statement(node)
         if info is None:
+            self.generic_visit(node)
             return
         name, call = info
-        if function and boundary_outer_bind_enabled(call):
+        if self._function and boundary_outer_bind_enabled(call):
             return
         self.names.add(name)
+
+    def visit_With(self, node: ast.With) -> None:
+        if self._defaults or defaulted_block_hole_name(node) is None:
+            self.generic_visit(node)
 
     def _visit_non_shell_node(
         self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
@@ -5391,15 +5406,18 @@ class _DefinitionImports(_SkipInsertShellVisitorWithClassMixin, ast.NodeVisitor)
         if isinstance(node, ast.FunctionDef) and node.name in {"astichi_elif", "astichi_params"}:
             # Carrier functions are unpacked into an existing scope.
             return
-        for stmt in node.body:
-            self.include(stmt, function=not isinstance(node, ast.ClassDef))
+        enclosing = self._function
+        self._function = not isinstance(node, ast.ClassDef)
         self.generic_visit(node)
+        self._function = enclosing
 
 
-def _declared_imports_in_body(body: list[ast.stmt]) -> frozenset[str]:
-    collector = _DefinitionImports()
+def _declared_imports_in_body(
+    body: list[ast.stmt], *, defaults: bool = False
+) -> frozenset[str]:
+    """Names this body declares. ``defaults`` also counts nested default suites."""
+    collector = _DefinitionImports(defaults=defaults)
     for statement in body:
-        collector.include(statement)
         collector.visit(statement)
     return frozenset(collector.names)
 

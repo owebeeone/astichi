@@ -180,3 +180,71 @@ def test_reused_swap_applies_once_per_use(save: bool, reuse: bool) -> None:
     ns = {"x": 11, "y": 22}
     exec(compile(b.build().to_executable_ast(), "<record>", "exec"), ns)
     assert ns["record"]() == 11  # two exchanges restore the original
+
+
+# The same import of x, declared four ways inside one default suite.
+IMPORTS = {
+    "direct": "        astichi_import(x)\n        seen.append(x)\n",
+    "conditional": "        if True:\n            astichi_import(x)\n            seen.append(x)\n",
+    "function": (
+        "        def inner():\n            astichi_import(x)\n            return x\n"
+        "        seen.append(inner())\n"
+    ),
+    "class": (
+        "        class Inner:\n            astichi_import(x)\n            held = x\n"
+        "        seen.append(Inner.held)\n"
+    ),
+}
+
+
+def importing(placement: str, *, tail: str, replaced: bool, late: bool = False):
+    b = astichi.build()
+    b.add.Host(astichi.compile(
+        "def record(x):\n    with astichi_hole(load) as astichi_fallback:\n"
+        + IMPORTS[placement] + tail
+    ).bind_identifier(x="y"))
+    if "astichi_hole(read)" in tail:
+        b.add.Read(astichi.compile("return astichi_pass(x, outer_bind=True)"))
+        b.Host.read.add.Read()
+    target = b.Host
+    if late:
+        saved = b.build()
+        b = astichi.build()
+        b.add.Saved(saved)
+        target = b.Saved.Host
+    if replaced:
+        b.add.Replace(astichi.compile("pass"))
+        target.load.add.Replace()
+    return b.build()
+
+
+def run(piece) -> tuple[int, list[int]]:
+    seen: list[int] = []
+    ns = {"y": 22, "seen": seen}
+    exec(compile(piece.to_executable_ast(), "<record>", "exec"), ns)
+    return ns["record"](x=11), seen  # the keyword also checks the signature
+
+
+@pytest.mark.parametrize("placement", list(IMPORTS))
+@pytest.mark.parametrize("replaced", [False, True])
+def test_fallback_import_stays_inside_its_suite(placement: str, replaced: bool) -> None:
+    # A declaration in a default belongs to that suite, wherever it sits
+    # inside. It may not rename the enclosing function's own reads.
+    piece = importing(placement, tail="    return x", replaced=replaced)
+    expected = (11, [] if replaced else [22])
+    assert run(piece) == expected
+    restored = astichi.compile(piece.emit(), source_kind="astichi-emitted")
+    assert run(restored) == expected
+    assert ast.dump(piece.to_executable_ast()) == ast.dump(restored.to_executable_ast())
+
+
+@pytest.mark.parametrize("placement", list(IMPORTS))
+@pytest.mark.parametrize(("replaced", "late"), [(False, False), (True, False), (True, True)])
+def test_fallback_import_supplies_only_while_selected(
+    placement: str, replaced: bool, late: bool
+) -> None:
+    piece = importing(placement, tail="    astichi_hole(read)", replaced=replaced, late=late)
+    expected = (11, []) if replaced else (22, [22])
+    assert run(piece) == expected
+    restored = astichi.compile(piece.emit(), source_kind="astichi-emitted")
+    assert run(restored) == expected

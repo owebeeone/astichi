@@ -1095,3 +1095,29 @@ def test_6c_assign_surface_deep_target_path_selects_nested_supplier() -> None:
         value for key, value in namespace.items() if key.startswith("step_result")
     ]
     assert values == [21]
+
+
+@pytest.mark.parametrize("source", [
+    "def fn():\n    astichi_import(x, outer_bind=True)\n    return x",
+    "def fn():\n    with astichi_hole(load) as astichi_fallback:\n"
+    "        def inner():\n            astichi_import(x, outer_bind=True)\n            return x\n"
+    "    astichi_hole(read)",
+])
+def test_bind_identifier_rejects_a_request_no_declaration_accepts(source: str) -> None:
+    # An outer-bound import inside a function already reads the enclosing
+    # name. A bind that renames nothing may not supply an inserted reader.
+    piece = astichi.compile(source)
+    with pytest.raises(ValueError, match=r"cannot bind identifier `x`: no declaration accepts"):
+        piece.bind_identifier(x="y")
+    with pytest.raises(ValueError, match=r"cannot bind identifier `x`: no declaration accepts"):
+        builder = astichi.build()
+        builder.add.Host(piece, arg_names={"x": "y"})
+
+
+def test_bind_identifier_rejects_the_whole_batch_when_one_request_selects_nothing() -> None:
+    piece = astichi.compile(
+        "def fn():\n    astichi_import(x, outer_bind=True)\n    return x, astichi_pass(z)"
+    )
+    with pytest.raises(ValueError, match=r"cannot bind identifier `x`"):
+        piece.bind_identifier(x="y", z="w")
+    assert piece.bind_identifier(z="w").arg_bindings == (("z", "w"),)

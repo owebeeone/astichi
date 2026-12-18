@@ -42,6 +42,11 @@ an existing `if` / `elif` chain.
   Python compile-time public ports do not become mandatory. `bind()` and
   `bind_identifier()` also accept these declared fallback sites. An unbound site
   in a replaced fallback does not need a value.
+- An `astichi_import(name)` anywhere inside a fallback suite belongs to that
+  suite. This includes one under an ordinary conditional or loop and one in a
+  function or class defined there. Binding it renames uses inside the suite
+  only. The enclosing function keeps its own reads and parameters. The
+  binding reaches an inserted reader only while the fallback is selected.
 - Defaulted block holes are additive like ordinary statement block holes.
   `describe()` exposes them as holes with `has_default=True`.
 
