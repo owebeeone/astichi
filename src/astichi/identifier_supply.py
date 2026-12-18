@@ -13,6 +13,7 @@ class IdentifierSupply:
     key: str
     target: str
     inline: bool = False
+    guarded: bool = False
 
     def __deepcopy__(self, memo: dict) -> IdentifierSupply:
         # An immutable copy still refers to the same original request.

@@ -460,7 +460,7 @@ class BasicComposable(Composable):
         suppliers = self._suppliers + plan.supplies()
         overlapping = any(k != v and v in resolved for k, v in resolved.items())
         result = None
-        if not overlapping:
+        if not overlapping and not any(s.guarded for s in suppliers):
             candidate = _try_native_bind_identifier(self, resolved, merged, suppliers)
             if candidate is not None and plan.accepts(candidate._tree_for_emit_or_materialize()):
                 result = candidate
@@ -742,6 +742,9 @@ def _native_specialization_session(
 
 
 def _can_native_specialize(piece: BasicComposable) -> bool:
+    # A syntax-only native specialization cannot carry live branch identities.
+    if any(s.guarded for s in piece._suppliers):
+        return False
     binding = piece._lower_template
     if binding is None:
         return False

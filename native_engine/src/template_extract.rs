@@ -59,6 +59,7 @@ impl SourceMap {
 
 #[derive(Clone)]
 pub(crate) struct ExtractedRecord {
+    pub(crate) has_default: bool,
     pub(crate) ast_path: String,
     pub(crate) authored_summary: String,
     pub(crate) role_key: String,
@@ -2454,7 +2455,7 @@ fn defaulted_block_hole_record(
         ));
     }
     let resource_name = first_name_arg(call, "astichi_hole")?;
-    records.push(record_with_owner(
+    let mut record = record_with_owner(
         path,
         &authored_summary(&resource_name, source_map.line(node.range)),
         "hole.block",
@@ -2463,7 +2464,9 @@ fn defaulted_block_hole_record(
         &resource_name,
         "astichi.surface.block.hole",
         owner.to_vec(),
-    ));
+    );
+    record.has_default = true;
+    records.push(record);
     Ok(())
 }
 
@@ -3080,6 +3083,7 @@ fn record_with_owner(
         code_owner.join("/")
     };
     ExtractedRecord {
+        has_default: false,
         ast_path: ast_path.to_string(),
         authored_summary: authored_summary.to_string(),
         role_key: role_key.to_string(),

@@ -6,6 +6,8 @@ import ast
 from dataclasses import dataclass
 
 from astichi.identifier_supply import IdentifierSupply, Supplies
+from astichi.lowering.markers import defaulted_block_hole_name
+from astichi.materialize.branches import Forward
 from astichi.materialize.bindings import TreePath, _walk
 
 
@@ -29,7 +31,55 @@ class IdentifierPlan:
         self.inline: set[str] = set()
 
     def supplies(self) -> Supplies:
-        return tuple(IdentifierSupply(key, name, key in self.inline) for key, name in self.requests)
+        # A request is justified by the actual marker operands / suffix slots.
+        # Reads rewritten by an import do not themselves declare the import.
+        guarded: set[ast.AST] = set()
+        declarations: set[ast.AST] = set()
+        for node in ast.walk(self.tree):
+            if defaulted_block_hole_name(node) is not None:
+                guarded.update(ast.walk(node))
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                    and node.func.id in {"astichi_pass", "astichi_import"} and node.args):
+                declarations.add(node.args[0])
+        sites: dict[str, list[ast.AST]] = {}
+        for node, selected in self._selected.items():
+            key = selected.source.removesuffix("__astichi_arg__")
+            if node in declarations or key != selected.source:
+                sites.setdefault(key, []).append(node)
+        result = []
+        for key, name in self.requests:
+            sources = sites.get(key, [])
+            conditional = any(n in guarded for n in sources)
+            supply = IdentifierSupply(key, name, key in self.inline, conditional)
+            if conditional:
+                for node in sources:
+                    node._astichi_offers = (*getattr(node, "_astichi_offers", ()), supply)
+            result.append(supply)
+        return tuple(result)
+
+    def track_forwarding(self, before: ast.Module, supplies: Supplies) -> None:
+        """Retain the input of a conditional step, including its marker flags."""
+        active = {s.key: s for s in supplies}
+        if not any(s.guarded for s in supplies) and not any(
+            getattr(node, "_astichi_conditional", ()) for node in self._selected
+        ):
+            return
+        originals = dict(_walk(before))
+        for path, node in _walk(self.tree):
+            if node not in self._selected:
+                continue
+            source = self._selected[node].source
+            supply = active[source.removesuffix("__astichi_arg__")]
+            previous = getattr(node, "_astichi_conditional", ())
+            if not previous and not supply.guarded:
+                continue
+            keywords = None
+            if path[-2:] == ("args", 0):
+                call = originals[path[:-2]]
+                if (isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
+                        and call.func.id in {"astichi_pass", "astichi_import"}):
+                    keywords = tuple(call.keywords)
+            node._astichi_conditional = (*previous, Forward(supply, source, keywords))
 
     def select(self, node: ast.Name | ast.arg, target: str) -> None:
         if node in self._selected:

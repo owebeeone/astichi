@@ -26,6 +26,7 @@ from astichi.asttools import (
 )
 from astichi.identifier_supply import IdentifierSupply, Supplies, attach_supplies
 from astichi.materialize.plan import IdentifierPlan, select_name
+from astichi.materialize.branches import Selection as BranchSelection, replacements
 from astichi.diagnostics import default_build_path_hint, format_astichi_error
 from astichi.builder.graph import (
     AdditiveEdge,
@@ -1303,6 +1304,7 @@ def build_merge(
                         plan = plan_identifiers(
                             source_tree, parent_names, forwarding=True, inline=inline
                         )
+                        plan.track_forwarding(source_tree, supplies)
                         if observation is not None:
                             observation.forward(supplies, source_tree, plan)
                         source_tree = plan.tree
@@ -1534,6 +1536,13 @@ def build_merge(
             )
             if observation is not None and selected - observation.origins_in([trees[inst_name]]):
                 raise ValueError("lost binding identity in selected insertion")
+
+            # Selection is local to a statement suite. Revisit previously
+            # attached readers too, before an enclosing edge consumes them.
+            if scoped_block_replacements and any(
+                getattr(node, "_astichi_conditional", ()) for node in ast.walk(trees[inst_name])
+            ):
+                BranchSelection(trees[inst_name]).settle(observation)
 
     root_names = list(resolved_graph.root_names)
 
@@ -3331,12 +3340,7 @@ class _DefaultedBlockHoleNormalizer(ast.NodeTransformer):
         return node
 
     def _visit_statement_list(self, body: list[ast.stmt]) -> list[ast.stmt]:
-        shell_targets = {
-            info.target_name
-            for stmt in body
-            if (info := extract_block_insert_shell(stmt, phase="materialize"))
-            is not None
-        }
+        shell_targets = replacements(body)
         result: list[ast.stmt] = []
         for stmt in body:
             hole_name = defaulted_block_hole_name(stmt)

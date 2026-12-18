@@ -50,6 +50,7 @@ impl NativeTemplate {
             .records
             .iter()
             .map(|record| NativeTemplateRecord {
+                has_default: record.has_default,
                 code_owner: package.paths[record.owner_path_id].clone(),
                 inventory_kind: package.strings[record.inventory_kind_id].clone(),
                 locator_id: record.locator_id,
@@ -144,6 +145,7 @@ struct NativeLocator {
 
 #[derive(Clone)]
 pub struct NativeTemplateRecord {
+    has_default: bool,
     code_owner: Vec<String>,
     inventory_kind: String,
     locator_id: usize,
@@ -1743,6 +1745,11 @@ fn parse_records(snapshot: &Bound<'_, PyDict>) -> PyResult<Vec<NativeTemplateRec
             ));
         }
         records.push(NativeTemplateRecord {
+            has_default: record
+                .get_item("has_default")?
+                .map(|v| v.extract())
+                .transpose()?
+                .unwrap_or(false),
             code_owner: get_string_list(record, "code_owner")?,
             inventory_kind: get_string(record, "inventory_kind")?,
             locator_id: get_usize(record, "locator_id")?,
@@ -1939,12 +1946,14 @@ fn materialization_plan_snapshot(
             hygiene.managed_import_request_count,
         )?;
     }
+    let operations = materialization_operation_stream(py, state)?;
+    let defaults = append_selected_defaults(py, engine, state, &operations)?;
+    if defaults > 0 {
+        debug_views.set_item("fallback_operation_count", defaults)?;
+    }
     item.set_item("debug_views", debug_views)?;
     item.set_item("hygiene_stream", hygiene.stream)?;
-    item.set_item(
-        "operation_stream",
-        materialization_operation_stream(py, state)?,
-    )?;
+    item.set_item("operation_stream", operations)?;
     item.set_item("root_occurrence_id", root_occurrence_index)?;
     Ok(item.into_any().unbind())
 }
@@ -1990,10 +1999,59 @@ fn validate_materialization_operation_keys(
     Ok(())
 }
 
-fn materialization_operation_stream(
+// Mirror the lower plan's deepest-first selection. Addresses are occurrence
+// records: a replacement in one instance cannot suppress another's default.
+fn append_selected_defaults(
     py: Python<'_>,
+    engine: &EngineHandle,
     state: &NativeAssemblyState,
-) -> PyResult<Py<PyAny>> {
+    list: &Bound<'_, PyList>,
+) -> PyResult<usize> {
+    let mut selected = Vec::new();
+    let targets: BTreeSet<_> = state.edges.iter().map(|edge| edge.target_record).collect();
+    for key in state
+        .indexes
+        .by_inventory_kind
+        .get("hole.block")
+        .into_iter()
+        .flatten()
+    {
+        let occurrence = state.occurrence(key.occurrence_index)?;
+        if !occurrence.live || state.dead_records.contains(key) || targets.contains(key) {
+            continue;
+        }
+        let record = template_record_for_key(engine, state, *key)?;
+        if record.has_default {
+            let path = engine
+                .template(occurrence.template_index)?
+                .locator_ast_path(record.locator_id)?;
+            selected.push((std::cmp::Reverse(path.matches('/').count()), *key));
+        }
+    }
+    selected.sort_unstable();
+    for (_, key) in &selected {
+        let item = PyDict::new(py);
+        let captures = PyDict::new(py);
+        captures.set_item("fallback_selected", true)?;
+        captures.set_item("target_state", "live")?;
+        item.set_item("captures", captures)?;
+        item.set_item("operation_key", "astichi.operation.splice_body_at_marker")?;
+        item.set_item("order", 0)?;
+        item.set_item("overlay_id", py.None())?;
+        item.set_item("source_occurrence_id", py.None())?;
+        item.set_item(
+            "target_record_id",
+            vec![key.occurrence_index, key.template_record_index],
+        )?;
+        list.append(item)?;
+    }
+    Ok(selected.len())
+}
+
+fn materialization_operation_stream<'py>(
+    py: Python<'py>,
+    state: &NativeAssemblyState,
+) -> PyResult<Bound<'py, PyList>> {
     let list = PyList::empty(py);
     for (edge_index, edge) in state.edges.iter().enumerate() {
         let item = PyDict::new(py);
@@ -2035,7 +2093,7 @@ fn materialization_operation_stream(
         )?;
         list.append(item)?;
     }
-    Ok(list.into_any().unbind())
+    Ok(list)
 }
 
 struct HygieneStreamSnapshot {

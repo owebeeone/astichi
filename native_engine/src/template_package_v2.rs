@@ -74,6 +74,7 @@ pub(crate) struct LocatorRow {
 
 #[derive(Clone)]
 pub(crate) struct RecordRow {
+    pub(crate) has_default: bool,
     pub(crate) template_record_id: usize,
     pub(crate) surface_key_id: usize,
     pub(crate) locator_id: usize,
@@ -252,6 +253,7 @@ pub(crate) fn build_package_from_module(
             &record.inventory_kind,
             &record.code_owner,
             &record.semantic_summary,
+            record.has_default,
         );
     }
     let source_map = crate::template_extract::SourceMap::new(location_source);
@@ -633,6 +635,7 @@ impl PackageBuilder {
         inventory_kind: &str,
         owner_path: &[String],
         semantic_summary: &str,
+        has_default: bool,
     ) {
         let surface_key_id = self.intern_string(surface_key);
         let resource_name_id = if resource_name.is_empty() {
@@ -644,6 +647,7 @@ impl PackageBuilder {
         let owner_path_id = self.intern_path(owner_path);
         let semantic_summary_id = self.intern_string(semantic_summary);
         self.records.push(RecordRow {
+            has_default,
             template_record_id,
             surface_key_id,
             locator_id,
