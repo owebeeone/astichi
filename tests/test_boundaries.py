@@ -1121,3 +1121,78 @@ def test_bind_identifier_rejects_the_whole_batch_when_one_request_selects_nothin
     with pytest.raises(ValueError, match=r"cannot bind identifier `x`"):
         piece.bind_identifier(x="y", z="w")
     assert piece.bind_identifier(z="w").arg_bindings == (("z", "w"),)
+
+
+@pytest.mark.parametrize("body", [
+    "    astichi_import(x, outer_bind=True)\n    return x",
+    "    return astichi_pass(x, outer_bind=True)",
+])
+@pytest.mark.parametrize("staged", [False, True])
+def test_host_binding_reaches_an_outer_reference_in_a_child_function(
+    body: str, staged: bool
+) -> None:
+    # The immediate owner supplies the name. An outer import inside the
+    # child's function follows it exactly as an outer pass does.
+    b = astichi.build()
+    b.add.Host(astichi.compile("astichi_import(x)\nastichi_hole(a)").bind_identifier(x="y"))
+    target = b.Host
+    if staged:
+        saved = b.build()
+        b = astichi.build()
+        b.add.Saved(saved)
+        target = b.Saved.Host
+    b.add.Child(astichi.compile("def fn():\n" + body))
+    target.a.add.Child()
+    piece = b.build()
+    for candidate in (piece, astichi.compile(piece.emit(), source_kind="astichi-emitted")):
+        ns = {"x": 11, "y": 22}
+        exec(compile(candidate.to_executable_ast(), "<fn>", "exec"), ns)
+        assert ns["fn"]() == 22
+
+
+@pytest.mark.parametrize("built", [False, True])
+@pytest.mark.parametrize("provenance", [False, True])
+def test_recompiled_piece_refuses_to_redirect_a_completed_marker(
+    built: bool, provenance: bool
+) -> None:
+    def emitted(source: str) -> str:
+        piece = astichi.compile(source).bind_identifier(x="y")
+        if built:
+            builder = astichi.build()
+            builder.add.Root(piece)
+            piece = builder.build()
+        return piece.emit(provenance=provenance)
+
+    # The first marker already resolved to y. A later request for y on the
+    # same piece cannot tell it from the marker that is still open.
+    text = emitted("def fn():\n    return astichi_pass(x), astichi_pass(y)")
+    again = astichi.compile(text, source_kind="astichi-emitted")
+    with pytest.raises(ValueError, match="ambiguous"):
+        again.bind_identifier(y="z")
+
+    # With distinct names the open marker binds and the completed one stays.
+    text = emitted("def fn():\n    return astichi_pass(x), astichi_pass(w)")
+    bound = astichi.compile(text, source_kind="astichi-emitted").bind_identifier(w="z")
+    ns = {"x": 11, "y": 22, "z": 33}
+    exec(compile(bound.to_executable_ast(), "<fn>", "exec"), ns)
+    assert ns["fn"]() == (22, 33)
+
+
+def test_outer_import_is_not_forwarded_onto_a_local_of_the_same_function() -> None:
+    # The owner supplies x as renamed, and the function has a private local
+    # spelled renamed. Redirecting the import would make them one variable,
+    # so the import keeps its name and the bound read still sees the outer 22.
+    b = astichi.build()
+    b.add.Outer(astichi.compile("astichi_import(x)\nastichi_hole(f)").bind_identifier(x="renamed"))
+    b.add.Fn(astichi.compile(
+        "def fn():\n astichi_import(x, outer_bind=True)\n astichi_hole(a)\n"
+        " renamed = 5\n return astichi_pass(k)"
+    ).bind_identifier(k="renamed"))
+    b.add.Middle(astichi.compile("if False: astichi_hole(b)"))
+    b.add.Leaf(astichi.compile("astichi_import(x, outer_bind=True)\nz = x"))
+    b.Outer.f.add.Fn()
+    b.Fn.a.add.Middle()
+    b.Middle.b.add.Leaf()
+    ns = {"renamed": 22, "x": 11}
+    exec(compile(b.build().to_executable_ast(), "<fn>", "exec"), ns)
+    assert ns["fn"]() == 22

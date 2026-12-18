@@ -74,6 +74,21 @@ work.
   plan when compilation is deferred. The Python package writes the same
   flag. [Native tests](../tests/test_native_engine_occurrence_store.py)
   cover this in a clean process without the test matrix.
+- A bound read in one inserted piece is safe from a private write in
+  another. When no scope around the read binds the name, the spelling
+  denotes something outside the tree. Every binding of it elsewhere is
+  then renamed, whichever comes first. Names that `builder.assign`
+  publishes are exempt, and so is a name the function itself binds.
+  See the [hygiene regressions](../tests/test_hygiene_bound_reads.py).
+- The owner a piece is inserted into supplies an
+  `astichi_import(name, outer_bind=True)` inside the piece's function, as
+  it already did for an outer pass. Open limitation: the import is left
+  alone when that function binds the supplied spelling itself, because
+  the rewritten source could not tell the two variables apart.
+- Binding a name is refused as ambiguous when one scope holds both a
+  completed marker (`bound=True`) and an open marker of that name. This
+  covers recompiled source, where the history of the first bind is gone.
+  An owner around the scope can still redirect what it holds.
 - `bind_identifier()` and `arg_names=` raise `ValueError` when a request
   selects no declaration, and the whole batch is refused. The one known
   case is `astichi_import(name, outer_bind=True)` inside a function,

@@ -238,6 +238,20 @@ ordinary conditional or loop. A fallback suite is the exception. Its
 declarations belong to that suite alone. See
 [marker-holes.md](marker-holes.md).
 
+A piece that binds a read to an outer name reads that name even when a
+sibling piece assigns to the same spelling. The sibling's assignment is
+private and is renamed, in either order. Only an explicit
+`astichi_import(name, outer_bind=True)` in the writer shares the binding.
+
+An owner's binding reaches an `astichi_import(name, outer_bind=True)`
+inside an inserted piece's function, as it reaches an outer pass. The
+import keeps its own name when that function already binds the supplied
+spelling.
+
+`bind_identifier()` also refuses a name that one scope uses both in a
+completed marker and in an open one. After emit and recompile the two
+cannot be told apart.
+
 `bind_identifier()` raises `ValueError` when a name has no declaration
 that accepts the binding, and applies none of that call's bindings.
 `astichi_import(name, outer_bind=True)` inside a function is such a case.

@@ -46,6 +46,9 @@ from astichi.shell_refs import parse_ref_path_literal
 
 
 BOUNDARY_OUTER_BIND_KEYWORD = "outer_bind"
+# `builder.assign` publishes a wired supplier to its target under a name of
+# its own. A piece inside the target binds that name on purpose.
+ASSIGN_ALIAS_PREFIX = "__astichi_assign__"
 BOUNDARY_EXPLICIT_BIND_KEYWORD = "bound"
 BOUNDARY_STATE_KEYWORDS: frozenset[str] = frozenset(
     {
@@ -63,6 +66,11 @@ def _boundary_keyword_bool(keyword: ast.keyword) -> bool:
             f"boundary keyword `{keyword.arg}` must be a literal True/False"
         )
     return value.value
+
+
+def is_assign_alias_name(name: str) -> bool:
+    """True for the synthetic name that carries a `builder.assign` wiring."""
+    return name.startswith(ASSIGN_ALIAS_PREFIX)
 
 
 def boundary_outer_bind_enabled(call: ast.Call) -> bool:

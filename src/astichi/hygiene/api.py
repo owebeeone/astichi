@@ -20,6 +20,7 @@ from astichi.lowering.markers import (
     PASS,
     boundary_explicit_bind_enabled,
     inactive_fallback_body_node_ids,
+    is_assign_alias_name,
     is_call_to_marker,
 )
 from astichi.model.basic import BasicComposable
@@ -192,6 +193,10 @@ class ScopeAnalysis:
     trust_names: frozenset[str] = frozenset()
     # A read of an explicit import has priority over incidental free names.
     reserved: frozenset[tuple[str, int, ScopeId]] = frozenset()
+    # A bound read of this name, with the scopes around it. It matters only
+    # when none of them binds the name: the spelling then denotes something
+    # outside the tree and no private write may take it.
+    outside_reads: frozenset[tuple[str, int, frozenset[int]]] = frozenset()
 
 
 def analyze_names(
@@ -409,6 +414,7 @@ def assign_scope_identity(
         occurrences=tuple(visitor.occurrences),
         trust_names=effective_trust_names,
         reserved=frozenset(visitor.reserved),
+        outside_reads=frozenset(visitor.outside_reads),
     )
 
 
@@ -433,6 +439,9 @@ def rename_scope_collisions(scope_analysis: ScopeAnalysis) -> None:
     reservations: dict[tuple[str, int], set[int]] = {}
     for name, domain, owner in scope_analysis.reserved:
         reservations.setdefault((name, domain), set()).add(owner.serial)
+    outside: dict[tuple[str, int], list[frozenset[int]]] = {}
+    for name, domain, around in scope_analysis.outside_reads:
+        outside.setdefault((name, domain), []).append(around)
     for occurrence in scope_analysis.occurrences:
         grouped.setdefault(
             (occurrence.raw_name, occurrence.collision_domain), []
@@ -445,7 +454,17 @@ def rename_scope_collisions(scope_analysis: ScopeAnalysis) -> None:
         for occurrence in occurrences:
             by_scope.setdefault(occurrence.scope_id.serial, []).append(occurrence)
         reserved = reservations.get((raw_name, domain), set())
-        if len(by_scope) <= 1 and not reserved:
+        # A bound read refers outside the tree when no scope around it binds
+        # the name. Every binding of that spelling is then a private write in
+        # some other piece and is renamed, whichever of the two comes first.
+        binders = {
+            scope_serial
+            for scope_serial, scope_occurrences in by_scope.items()
+            if any(occurrence.binding_kind.is_binding() for occurrence in scope_occurrences)
+        }
+        readers = outside.get((raw_name, domain), ())
+        refers_outside = bool(readers) and all(not (around & binders) for around in readers)
+        if len(by_scope) <= 1 and not reserved and not refers_outside:
             continue
         ordered_scopes = sorted(
             by_scope.items(),
@@ -460,7 +479,9 @@ def rename_scope_collisions(scope_analysis: ScopeAnalysis) -> None:
             )
         }
         is_trusted = raw_name in scope_analysis.trust_names
-        if is_trusted:
+        if refers_outside and not is_trusted:
+            kept_scopes = (set(by_scope) - binders) | preserved_scopes | reserved
+        elif is_trusted:
             kept_scopes = preserved_scopes | reserved
         elif reserved:
             kept_scopes = reserved
@@ -940,6 +961,7 @@ class _ScopeIdentityVisitor(ast.NodeVisitor):
         self.function_imports: dict[tuple[int, str], ScopeId] = {}
         self.bound_imports: dict[ScopeId, frozenset[str]] = {}
         self.reserved: set[tuple[str, int, ScopeId]] = set()
+        self.outside_reads: set[tuple[str, int, frozenset[int]]] = set()
         self.function_locals: dict[int, frozenset[str]] = {}
         self.function_owners: dict[int, ScopeId] = {}
         self.python_bindings = _ScopeBindingCollector().bindings_by_scope
@@ -1082,6 +1104,16 @@ class _ScopeIdentityVisitor(ast.NodeVisitor):
             # pass-only free read needs a reservation against child writers.
             if explicit_pass and name not in self.function_locals[domain]:
                 self.reserved.add((name, domain, self._current_scope()))
+        elif name not in self.function_locals.get(domain, ()) and not is_assign_alias_name(name):
+            # A piece that was bound to this name reads it from somewhere
+            # around itself. Renaming decides later whether any of those
+            # scopes binds it. An assign alias is bound by its own supplier.
+            bound = owner is not None and name in self.bound_imports.get(
+                self._current_scope(), ()
+            )
+            if explicit_pass or bound:
+                around = frozenset(scope.serial for scope in self.scope_stack)
+                self.outside_reads.add((name, domain, around))
         # Free reads in a nested function must protect the binding against
         # capture in the declaring function as well. Stop at a local shadow.
         for domain in reversed(self.collision_domain_stack):

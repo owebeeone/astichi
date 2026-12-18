@@ -69,6 +69,7 @@ from astichi.lowering.marker_contexts import CALL_CONTEXT
 from astichi.lowering.markers import (
     ALL_MARKERS,
     ARG_IDENTIFIER,
+    ASSIGN_ALIAS_PREFIX,
     COMMENT,
     ELIF,
     IMPORT,
@@ -859,7 +860,6 @@ def _declared_import_like_names_in_body(body: list[ast.stmt]) -> frozenset[str]:
 def _assign_target_alias_name(binding: AssignBinding) -> str:
     target_ref_path = normalize_ref_path(binding.target_ref_path)
     parts = [
-        "__astichi_assign",
         "inst",
         _sanitize_for_identifier(binding.target_instance),
     ]
@@ -869,7 +869,7 @@ def _assign_target_alias_name(binding: AssignBinding) -> str:
         else:
             parts.extend(("ref", _sanitize_for_identifier(segment)))
     parts.extend(("name", _sanitize_for_identifier(binding.outer_name)))
-    return "__".join(parts)
+    return ASSIGN_ALIAS_PREFIX + "__".join(parts)
 
 
 def _publish_assign_target_alias(
@@ -5178,6 +5178,8 @@ def plan_identifiers(
     """Select on one private tree. Forward only through explicit boundaries."""
     tree = clone_ast(source)
     plan = IdentifierPlan(tree, bindings)
+    if not forwarding:
+        _reject_completed_marker_redirects(tree, bindings)
     _resolve_boundary_imports(tree, bindings, plan=plan, forwarding=forwarding)
     if inline:
         _rewrite_identifiers_in_body(tree.body, inline, plan=plan)
@@ -5186,6 +5188,54 @@ def plan_identifiers(
         _ArgIdentifierResolver(bindings, plan).visit(tree)
     plan.apply()
     return plan
+
+
+class _BoundaryMarkerStates(_SkipInsertShellVisitorWithClassMixin, ast.NodeVisitor):
+    """Sort one scope's import and pass markers by name and completion."""
+
+    def __init__(self) -> None:
+        self.completed: set[str] = set()
+        self.open: set[str] = set()
+
+    def visit_Call(self, node: ast.Call) -> None:
+        if (
+            (is_call_to_marker(node, PASS) or is_call_to_marker(node, IMPORT))
+            and len(node.args) == 1
+            and isinstance(node.args[0], ast.Name)
+        ):
+            names = self.completed if boundary_explicit_bind_enabled(node) else self.open
+            names.add(node.args[0].id)
+        self.generic_visit(node)
+
+
+def _reject_completed_marker_redirects(tree: ast.AST, bindings: dict[str, str]) -> None:
+    """A marker that already resolved to a name is an output, not a request.
+
+    Recompiled source keeps completion as ``bound=True`` but not the history
+    of which request produced it. When one scope holds a completed marker and
+    an open marker of the same name, binding that name cannot tell them
+    apart. An owner around the scope can still redirect what it holds.
+    """
+    bodies: list[list[ast.stmt]] = [tree.body] if isinstance(tree, ast.Module) else []
+    bodies.extend(shell.body for shell in _find_astichi_shell_nodes(tree))
+    for body in bodies:
+        states = _BoundaryMarkerStates()
+        for statement in body:
+            states.visit(statement)
+        shared = sorted(
+            name for name in states.completed & states.open
+            if name in bindings and bindings[name] != name
+        )
+        if shared:
+            raise ValueError(
+                format_astichi_error(
+                    "materialize",
+                    f"ambiguous binding for {shared!r}: a completed marker in this "
+                    "scope already resolves to that name",
+                    hint="supply overlapping identifiers in one `bind_identifier` call "
+                    "on the original piece",
+                )
+            )
 
 
 class _ArgIdentifierResolver(ast.NodeTransformer):
@@ -5301,7 +5351,9 @@ def _resolve_boundary_imports(
         if isinstance(node, ast.With) and defaulted_block_hole_name(node) is not None
     )
     for scope_body in scope_bodies:
-        declared_imports = _declared_imports_in_body(scope_body)
+        declared_imports = _declared_imports_in_body(
+            scope_body, forwarded=bindings if forwarding else None
+        )
         local_map = {
             name: bindings[name]
             for name in declared_imports
@@ -5399,10 +5451,11 @@ class _DefinitionImports(_SkipInsertShellVisitorWithClassMixin, ast.NodeVisitor)
     around it.
     """
 
-    def __init__(self, *, defaults: bool) -> None:
+    def __init__(self, *, defaults: bool, forwarded: dict[str, str] | None) -> None:
         self.names: set[str] = set()
         self._defaults = defaults
-        self._function = False
+        self._forwarded = forwarded
+        self._function: ast.FunctionDef | ast.AsyncFunctionDef | None = None
 
     def visit_Expr(self, node: ast.Expr) -> None:
         info = boundary_import_statement(node)
@@ -5410,9 +5463,26 @@ class _DefinitionImports(_SkipInsertShellVisitorWithClassMixin, ast.NodeVisitor)
             self.generic_visit(node)
             return
         name, call = info
-        if self._function and boundary_outer_bind_enabled(call):
-            return
+        # An outer import in a function reads the enclosing name. The piece
+        # cannot rename it by binding. The owner it is inserted into supplies
+        # that name, as it does for an outer pass.
+        if self._function is not None and boundary_outer_bind_enabled(call):
+            if self._forwarded is None or self._binds(self._function, self._forwarded.get(name)):
+                return
         self.names.add(name)
+
+    @staticmethod
+    def _binds(function: ast.AST, spelling: str | None) -> bool:
+        """The function already has a name of its own with the supplied spelling.
+
+        Redirecting the import there would make the two one variable, and
+        nothing in the rewritten source could tell them apart again.
+        """
+        return spelling is not None and any(
+            isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store) and node.id == spelling
+            or isinstance(node, ast.arg) and node.arg == spelling
+            for node in ast.walk(function)
+        )
 
     def visit_With(self, node: ast.With) -> None:
         if self._defaults or defaulted_block_hole_name(node) is None:
@@ -5427,16 +5497,23 @@ class _DefinitionImports(_SkipInsertShellVisitorWithClassMixin, ast.NodeVisitor)
             # Carrier functions are unpacked into an existing scope.
             return
         enclosing = self._function
-        self._function = not isinstance(node, ast.ClassDef)
+        self._function = None if isinstance(node, ast.ClassDef) else node
         self.generic_visit(node)
         self._function = enclosing
 
 
 def _declared_imports_in_body(
-    body: list[ast.stmt], *, defaults: bool = False
+    body: list[ast.stmt],
+    *,
+    defaults: bool = False,
+    forwarded: dict[str, str] | None = None,
 ) -> frozenset[str]:
-    """Names this body declares. ``defaults`` also counts nested default suites."""
-    collector = _DefinitionImports(defaults=defaults)
+    """Names this body declares. ``defaults`` also counts nested default suites.
+
+    ``forwarded`` holds the names an enclosing owner supplies, when the body
+    is being wired into that owner.
+    """
+    collector = _DefinitionImports(defaults=defaults, forwarded=forwarded)
     for statement in body:
         collector.visit(statement)
     return frozenset(collector.names)
