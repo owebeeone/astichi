@@ -343,3 +343,44 @@ def test_identity_forwarding_depends_on_all_enclosing_defaults(replace: bool) ->
     assert reader.name == "x"
     assert reader.forwarding[0].applied == (not replace)
     assert (reader.origin is None) == replace
+
+
+@pytest.mark.parametrize("staged", [False, True])
+def test_reused_layer_reports_each_physical_owner_once(staged: bool) -> None:
+    observer = Recorder()
+    with astichi.observe(observer) as session:
+        layer = astichi.compile(
+            "with astichi_hole(load) as astichi_fallback:\n"
+            " temp = astichi_pass(cost)\nastichi_hole(inner)"
+        ).bind_identifier(cost="price")
+        b = astichi.build()
+        b.add.Top(astichi.compile("def record(cost):\n astichi_hole(top)"))
+        b.add.A(layer)
+        b.add.B(layer)
+        b.Top.top.add.A()
+        b.A.inner.add.B()
+        b.add.Read(astichi.compile("return astichi_pass(cost, outer_bind=True)"))
+        b.B.inner.add.Read()
+        inner = b.B
+        if staged:
+            saved = b.build()
+            b = astichi.build()
+            b.add.Saved(saved)
+            inner = b.Saved.Top.A.B
+        b.add.Replace(astichi.compile("pass"))
+        inner.load.add.Replace()
+        piece = b.build()
+        assert session.finish(piece) == ast.unparse(piece.to_executable_ast())
+
+    layout = observer.layout
+    assert layout is not None
+    (reader,) = [entry for entry in layout.inputs if entry.forwarding]
+    assert reader.name == "price"
+    declined, applied = reader.forwarding
+    assert (declined.applied, applied.applied) == (False, True)
+    # The inner use declines first. Its enclosing use of the same request applies.
+    assert len(applied.owner) < len(declined.owner)
+    assert declined.owner[: len(applied.owner)] == applied.owner
+    assert reader.insertion[: len(declined.owner)] == declined.owner
+    assert {site.owner for site in layout.supplies} == {declined.owner, applied.owner}
+    assert len({site.origin for site in layout.supplies}) == 1  # one bound template

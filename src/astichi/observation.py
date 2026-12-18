@@ -15,6 +15,7 @@ from astichi.materialize.bindings import BindingDecision, StatementPlacement, Tr
 
 if TYPE_CHECKING:
     from astichi.identifier_supply import IdentifierSupply, Supplies
+    from astichi.materialize.branches import Site
     from astichi.materialize.plan import IdentifierPlan
     from astichi.model.basic import BasicComposable
 
@@ -237,15 +238,31 @@ class Observation[T]:
             for path, node in _walk(before)
             if hasattr(node, "_astichi_origin")
         }
-        suppliers = {s.key: self._suppliers[s] for s in supplies if s in self._suppliers}
+        from astichi.materialize.branches import Attempt
+
+        offered = {s.key: s for s in supplies if s in self._suppliers}
         operation = self._count
-        self._record(before, plan, links, suppliers=suppliers)
+        self._record(
+            before, plan, links, suppliers={k: self._suppliers[s] for k, s in offered.items()}
+        )
         for path, node in _walk(plan.tree):
             if path in links:
-                node._astichi_origin = links[path]
-                if links[path].operation == operation:
-                    node._astichi_attempts = (*getattr(node, "_astichi_attempts", ()), links[path])
+                origin = links[path]
+                node._astichi_origin = origin
+                if origin.operation == operation:
+                    # Keep the use that offered this step. A later copy of
+                    # the reader belongs to a copy of that same use.
+                    key = self._steps[origin].source_name.removesuffix("__astichi_arg__")
+                    node._astichi_attempts = (
+                        *getattr(node, "_astichi_attempts", ()), Attempt(origin, offered[key])
+                    )
         self._closed = False
+
+    def reissue(self, issued: Mapping[IdentifierSupply, IdentifierSupply]) -> None:
+        """A physical use performs the operation of the request it copies."""
+        for request, use in issued.items():
+            if request in self._suppliers:
+                self._suppliers[use] = self._suppliers[request]
 
     def _record(
         self,
@@ -378,7 +395,8 @@ class Observation[T]:
             origin = node._astichi_origin
             if index + 1 == count:
                 attempts = node._astichi_attempts
-                node._astichi_attempts = attempts[:attempts.index(origin) + 1]
+                kept = next(i for i, attempt in enumerate(attempts) if attempt.origin == origin)
+                node._astichi_attempts = attempts[:kept + 1]
             prior = self._steps[origin].predecessor
             if prior is None:
                 del node._astichi_origin
@@ -415,22 +433,42 @@ class Observation[T]:
                 step = self._steps[origin]
                 if step.supplier is None:
                     key = step.source_name.removesuffix("__astichi_arg__")
-                    supply = self._supply_by_key[origin.operation, key]
-                    if not supply.guarded or supply in getattr(node, "_astichi_offers", ()):
+                    declared = self._declaration(site, origin.operation, key)
+                    if declared is not None:
                         sources.append(SupplySite(
-                            origin, owners[site.owner(supply)], getattr(node, "_astichi_insertion", ()),
+                            origin, owners[declared], getattr(node, "_astichi_insertion", ()),
                             tuple(gates[i].path for i in site.guards),
                         ))
                 origin = step.predecessor
             attempts = []
             for attempt in vars(node).pop("_astichi_attempts", ()):
-                change = self._steps[attempt]
-                assert change.supplier is not None
-                key = change.source_name.removesuffix("__astichi_arg__")
-                supply = self._supply_by_key[change.supplier, key]
-                attempts.append(Forwarding(attempt, owners[site.owner(supply)], attempt in route))
+                assert self._steps[attempt.origin].supplier is not None
+                # Report the owner whose request the build applied here.
+                attempts.append(Forwarding(
+                    attempt.origin, owners[site.owner(attempt.supply)], attempt.origin in route
+                ))
             node._astichi_forwarding = tuple(attempts)
         return tuple(events), tuple(sources)
+
+    def _declaration(self, site: Site, operation: int, key: str) -> TreePath | None:
+        """Locate the physical use that owns a declaration of one request.
+
+        Every use of a bound piece repeats the operation under its own copy
+        of the request. A declaration belongs to the nearest use around it.
+        """
+        request = self._supply_by_key[operation, key]
+        matching = [
+            supply for supply in getattr(site.node, "_astichi_offers", ())
+            if supply.key == key and self._suppliers.get(supply) == operation
+        ]
+        if request.guarded and not matching:
+            return None
+        if not matching:
+            matching = [
+                supply for supply in site.owners
+                if supply.key == key and self._suppliers.get(supply) == operation
+            ]
+        return max((site.owner(supply) for supply in matching), key=len, default=())
 
     def finish(self, piece: BasicComposable) -> T:
         """Materialize once. The observer receives the executable only at the end."""

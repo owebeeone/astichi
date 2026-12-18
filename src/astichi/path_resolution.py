@@ -391,7 +391,10 @@ class AddressableShell:
     insertion: tuple[int, ...] = ()
 
     def forwarding_steps(self, root: Supplies) -> Iterator[Supplies]:
-        """A synthetic wrapper can carry the very same request as its root."""
+        """A synthetic wrapper can carry the very same request as its root.
+
+        Two real uses of one bound piece never do. Each use has its own copy.
+        """
         used: set[IdentifierSupply] = set()
         for owner in (*self.supply_chain, root):
             fresh = tuple(s for s in owner if s not in used)

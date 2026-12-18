@@ -43,6 +43,15 @@ work.
   history. Both native and Python operation streams mark selected defaults.
   See [forwarding regressions](../tests/test_fallback_forwarding.py) and
   [observer tests](../tests/test_observation.py). Independent review is pending.
+- A build issues every registered piece its own copy of the requests it
+  holds, including those on retained shells. One bound object used at two
+  nested positions is therefore two owners. Replacing the inner default
+  resumes at the outer use, and two uses of a swap apply twice. A saved
+  assembly, a later fill and either cache warm-up order give the same
+  result as separately bound pieces. Each observed attempt records the
+  use whose request the build applied. One instance placed at several
+  sibling sites still shares one copy. The other open review findings on
+  fallback imports, insertion paths and the native plan are unchanged.
 
 - A function's explicitly bound import reserves its resolved name in that
   function's hygiene domain. An inserted private writer cannot take the

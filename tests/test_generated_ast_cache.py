@@ -175,3 +175,34 @@ def test_cache_distinguishes_readers_after_a_shared_default_is_removed(tmp_path)
     for builder, expected in [(cost, 7), (base, 9), (cost, 7)]:
         ns = _exec_tree(builder.to_executable_ast(cache=cache))
         assert ns["record"](7, 9) == expected
+
+
+@pytest.mark.parametrize("shared_first", [False, True])
+def test_cache_order_cannot_change_a_reused_owner(tmp_path, shared_first: bool) -> None:
+    cache = GeneratedAstCache(tmp_path)
+
+    def nested(reuse: bool):
+        def layer():
+            return astichi.compile(
+                "with astichi_hole(load) as astichi_fallback:\n"
+                " temp = astichi_pass(cost)\nastichi_hole(inner)"
+            ).bind_identifier(cost="price")
+
+        outer = layer()
+        b = astichi.build()
+        b.add.Top(astichi.compile("def record(cost):\n astichi_hole(top)"))
+        b.add.A(outer)
+        b.add.B(outer if reuse else layer())
+        b.Top.top.add.A()
+        b.A.inner.add.B()
+        b.add.Read(astichi.compile("return astichi_pass(cost, outer_bind=True)"))
+        b.B.inner.add.Read()
+        b.add.Replace(astichi.compile("pass"))
+        b.B.load.add.Replace()
+        return b
+
+    # The outer layer still declares the request, whichever build warms the cache.
+    for reuse in (shared_first, not shared_first, shared_first):
+        ns = _exec_tree(nested(reuse).to_executable_ast(cache=cache))
+        ns["price"] = 41
+        assert ns["record"](7) == 41

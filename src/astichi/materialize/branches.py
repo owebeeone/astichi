@@ -5,17 +5,17 @@ from __future__ import annotations
 import ast
 from collections import defaultdict
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
-from astichi.identifier_supply import IdentifierSupply, shell_supplies
+from astichi.identifier_supply import IdentifierSupply, Supplies, shell_supplies
 from astichi.asttools import clone_ast
 from astichi.lowering.markers import defaulted_block_hole_name, set_boundary_explicit_bind_state
 from astichi.materialize.bindings import TreePath
 from astichi.path_resolution import extract_block_insert_shell
 
 if TYPE_CHECKING:
-    from astichi.observation import Observation
+    from astichi.observation import Observation, Origin
 
 
 def replacements(body: list[ast.stmt]) -> dict[str, tuple[ast.stmt, ...]]:
@@ -35,6 +35,42 @@ class Forward:
     supply: IdentifierSupply
     source: str
     keywords: tuple[ast.keyword, ...] | None
+
+
+@dataclass(frozen=True, slots=True)
+class Attempt:
+    """An observed step on a reader and the physical use that offered it."""
+
+    origin: Origin
+    supply: IdentifierSupply
+
+
+def reissue(
+    tree: ast.AST, root: Supplies
+) -> tuple[Supplies, dict[IdentifierSupply, IdentifierSupply]]:
+    """Give one physical use of a piece its own copy of every request it holds.
+
+    A bound piece can be registered more than once, and one use can enclose
+    another. Each then owns its declarations and its own place among a
+    reader's owners. Sharing inside the piece is kept, so a synthetic
+    wrapper still carries the very request of its root.
+    """
+    issued: dict[IdentifierSupply, IdentifierSupply] = {}
+
+    def use(supply: IdentifierSupply) -> IdentifierSupply:
+        if supply not in issued:
+            issued[supply] = replace(supply)
+        return issued[supply]
+
+    for node in ast.walk(tree):
+        held = vars(node)
+        for name in ("_astichi_supplies", "_astichi_offers"):
+            if name in held:
+                held[name] = tuple(use(s) for s in held[name])
+        for name in ("_astichi_conditional", "_astichi_attempts"):
+            if name in held:
+                held[name] = tuple(replace(step, supply=use(step.supply)) for step in held[name])
+    return tuple(use(s) for s in root), issued
 
 
 @dataclass(frozen=True, slots=True)

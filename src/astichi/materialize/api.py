@@ -26,7 +26,11 @@ from astichi.asttools import (
 )
 from astichi.identifier_supply import IdentifierSupply, Supplies, attach_supplies
 from astichi.materialize.plan import IdentifierPlan, select_name
-from astichi.materialize.branches import Selection as BranchSelection, replacements
+from astichi.materialize.branches import (
+    Selection as BranchSelection,
+    reissue,
+    replacements,
+)
 from astichi.diagnostics import default_build_path_hint, format_astichi_error
 from astichi.builder.graph import (
     AdditiveEdge,
@@ -266,6 +270,7 @@ def _refresh_composable(
     keep_names: frozenset[str] | None = None,
     filter_satisfied_holes: bool = False,
     inventory: Inventory | None = None,
+    suppliers: Supplies | None = None,
 ) -> BasicComposable:
     """Re-extract markers/classification/ports against an unrolled tree."""
     from astichi.lowering import desugar_external_ref_kwargs
@@ -311,8 +316,10 @@ def _refresh_composable(
         supply_ports=supply_ports,
         inventory=refreshed_inventory,
         _history_erased=original._history_erased,
-        _suppliers=original._suppliers if arg_bindings is None else tuple(
-            IdentifierSupply(k, v) for k, v in arg_bindings
+        _suppliers=(
+            (original._suppliers if suppliers is None else suppliers)
+            if arg_bindings is None
+            else tuple(IdentifierSupply(k, v) for k, v in arg_bindings)
         ),
         bound_externals=original.bound_externals,
         arg_bindings=original.arg_bindings if arg_bindings is None else arg_bindings,
@@ -1160,6 +1167,11 @@ def build_merge(
             if do_unroll or resolved_graph.assigns or resolved_graph.identifier_bindings:
                 raise ValueError("observation does not yet cover unrolling or supplier wiring")
             observation.attach(source_composable, tree)
+        # Each registration is a separate physical use, even of one bound
+        # object. Its requests must not answer for another use around it.
+        suppliers, issued = reissue(tree, source_composable._suppliers)
+        if observation is not None:
+            observation.reissue(issued)
         if do_unroll:
             tree = unroll_tree(tree)
         # Re-derive ports from the current tree so anchor-preserved
@@ -1168,6 +1180,7 @@ def build_merge(
             source_composable,
             tree,
             inventory=None if do_unroll else source_composable.inventory,
+            suppliers=suppliers,
         )
         trees[record.name] = tree
         if observation is not None:

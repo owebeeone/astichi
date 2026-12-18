@@ -96,3 +96,87 @@ def test_discarded_identifier_slot_cannot_forward(source: str) -> None:
     ).bind_identifier(cost="price")
     piece = assemble(parent, reader="return astichi_pass(cost, outer_bind=True)", late=True)
     assert outcome(piece) == 7
+
+
+def layer():
+    """The default holds this layer's only request to read price for cost."""
+    return astichi.compile(
+        "with astichi_hole(load) as astichi_fallback:\n"
+        "    temp = astichi_pass(cost)\n"
+        "astichi_hole(inner)"
+    ).bind_identifier(cost="price")
+
+
+def nest(*, cut: str, reuse: bool, replace: str):
+    """A encloses B and the reader sits in B. Return the builder, not the result."""
+    outer = layer()
+    b = astichi.build()
+    b.add.Top(astichi.compile("def record(cost):\n astichi_hole(top)"))
+    b.add.A(outer)
+    b.add.B(outer if reuse else layer())
+    b.Top.top.add.A()
+    b.A.inner.add.B()
+
+    def read(owner) -> None:
+        b.add.Read(astichi.compile("return astichi_pass(cost, outer_bind=True)"))
+        owner.inner.add.Read()
+
+    if cut != "before":
+        read(b.B)
+    a, inner = b.A, b.B
+    if cut != "none":
+        saved = b.build()
+        b = astichi.build()
+        b.add.Saved(saved)
+        a = b.Saved.Top.A
+        inner = a.B
+        if cut == "before":
+            read(inner)
+    if "A" in replace:
+        b.add.ReplaceA(astichi.compile("pass"))
+        a.load.add.ReplaceA()
+    if "B" in replace:
+        b.add.ReplaceB(astichi.compile("pass"))
+        inner.load.add.ReplaceB()
+    return b
+
+
+@pytest.mark.parametrize("cut", ["none", "before", "after"])
+@pytest.mark.parametrize("replace", ["", "A", "B", "AB"])
+def test_reused_layer_keeps_each_enclosing_supplier(cut: str, replace: str) -> None:
+    # One bound object used at two nested positions is two physical owners.
+    # Losing the inner declaration must resume at the outer one.
+    expected = 7 if replace == "AB" else 41
+    shared = nest(cut=cut, reuse=True, replace=replace).build()
+    separate = nest(cut=cut, reuse=False, replace=replace).build()
+    assert outcome(separate) == expected
+    assert outcome(shared) == expected
+    assert ast.dump(shared.to_executable_ast()) == ast.dump(separate.to_executable_ast())
+
+
+@pytest.mark.parametrize("save", [False, True])
+@pytest.mark.parametrize("reuse", [False, True])
+def test_reused_swap_applies_once_per_use(save: bool, reuse: bool) -> None:
+    def swap():
+        return astichi.compile(
+            "astichi_import(x)\nastichi_import(y)\nastichi_hole(a)"
+        ).bind_identifier(x="y", y="x")
+
+    first = swap()
+    b = astichi.build()
+    b.add.Root(astichi.compile("def record():\n astichi_hole(top)"))
+    b.add.A(first)
+    b.Root.top.add.A()
+    b.add.B(first if reuse else swap())
+    b.A.a.add.B()
+    target = b.B.a
+    if save:
+        saved = b.build()
+        b = astichi.build()
+        b.add.Saved(saved)
+        target = b.Saved.Root.A.B.a
+    b.add.Leaf(astichi.compile("return astichi_pass(x, outer_bind=True)"))
+    target.add.Leaf()
+    ns = {"x": 11, "y": 22}
+    exec(compile(b.build().to_executable_ast(), "<record>", "exec"), ns)
+    assert ns["record"]() == 11  # two exchanges restore the original

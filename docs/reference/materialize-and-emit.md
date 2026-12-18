@@ -55,6 +55,11 @@ only source of `cost="price"`, an inserted outer read resumes at `cost`
 and can receive a binding from an enclosing owner. Another live source
 for that same request on that same owner keeps the forwarding in force.
 
+Each registration of a bound piece in a build is a separate owner, even
+when one bound object is registered twice. Nesting that object inside
+itself gives the reader two owners in order, innermost first. Their
+attempts share a `supplier` and report different `owner` paths.
+
 Session history is local and is never serialized.
 Recompiling emitted code starts a fresh observation of the emitted input.
 Python and native lowering use the same identifier plan. An overlapping

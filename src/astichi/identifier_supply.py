@@ -8,7 +8,12 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True, slots=True, eq=False)
 class IdentifierSupply:
-    """Identity distinguishes equal requests made by different owners."""
+    """Identity distinguishes equal requests made by different owners.
+
+    A build issues its own copy to each physical use of a bound piece, so
+    one piece nested inside itself has two owners. A copy made with the
+    syntax tree still refers to the same use.
+    """
 
     key: str
     target: str
