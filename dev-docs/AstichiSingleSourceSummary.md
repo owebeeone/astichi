@@ -17,7 +17,9 @@ work.
   uses the shell bodies captured by address resolution, including shells
   inside ordinary functions and branches. Each build places contributions
   on its original targets once. Newly inserted shells become addressable
-  in a subsequent build.
+  in a subsequent build. Recompiled hosts use concrete syntax for
+  descendant target lookup and cache identity. Ordinary root placement
+  can still use the native placeholder.
 - [Composition observation](../docs/reference/materialize-and-emit.md#observe-composition)
   starts before identifier binding. A [shared plan](../src/astichi/materialize/plan.py)
   records which name and parameter occurrences a request selects, including

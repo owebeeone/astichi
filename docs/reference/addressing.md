@@ -57,6 +57,10 @@ Rules:
   even if the host inserted `Child` inside a function in an earlier build.
   A sibling shell with a hole called `b` receives no contribution from
   this edge.
+- The same address works after recompiling an intermediate emission
+  with `source_kind="astichi-emitted"`. The builder resolves deferred
+  syntax for descendant lookups. The optional executable cache also
+  uses that syntax to distinguish saved hosts.
 - Stage-built composables expose their preserved build root name as the first
   descendant segment. Use the full path (`Pipeline.Root...`), not a
   root-elided shortcut (`Pipeline...`).

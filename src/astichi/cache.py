@@ -198,22 +198,25 @@ def _instance_manifest(record: InstanceRecord) -> dict[str, Any]:
 
 
 def _composable_manifest(composable: BasicComposable) -> dict[str, Any]:
+    # Recompiled hosts with different control flow may have identical
+    # placeholder trees. Hash the syntax used to place the contribution.
+    tree = composable._tree_for_emit_or_materialize()
     return {
         "origin": {
             "file_name": composable.origin.file_name,
             "line_number": composable.origin.line_number,
             "offset": composable.origin.offset,
         },
-        "tree": ast.dump(composable.tree, include_attributes=True),
-        "astichi_source_files": _astichi_source_file_manifest(composable.tree),
+        "tree": ast.dump(tree, include_attributes=True),
+        "astichi_source_files": _astichi_source_file_manifest(tree),
         "bound_externals": sorted(composable.bound_externals),
         "arg_bindings": list(composable.arg_bindings),
-        "identifier_owners": _identifier_owners(composable),
+        "identifier_owners": _identifier_owners(composable, tree),
         "keep_names": sorted(composable.keep_names),
     }
 
 
-def _identifier_owners(piece: BasicComposable) -> dict[str, Any]:
+def _identifier_owners(piece: BasicComposable, tree: ast.Module) -> dict[str, Any]:
     """A later insertion can distinguish owners with identical bound syntax."""
     indices: dict[IdentifierSupply, int] = {}
 
@@ -225,7 +228,7 @@ def _identifier_owners(piece: BasicComposable) -> dict[str, Any]:
         "root": describe(piece._suppliers),
         "shells": [
             (index, describe(supplies))
-            for index, node in enumerate(ast.walk(piece.tree))
+            for index, node in enumerate(ast.walk(tree))
             if (supplies := shell_supplies(node))
         ],
     }

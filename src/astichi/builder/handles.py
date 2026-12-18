@@ -501,14 +501,19 @@ class _IndexedInstanceFamilyHandle:
 def _registered_shell_index(
     graph: BuilderGraph,
     instance_name: str,
- ) -> ShellIndex | None:
+    *,
+    ref_path: RefPath = (),
+) -> ShellIndex | None:
     record = graph._instances.get(instance_name)
     if record is None:
         return None
     piece = record.composable
     if not isinstance(piece, BasicComposable):
         return None
-    return shell_index_with_root_transparency(piece.tree, phase="build")
+    # A production placeholder carries no descendant addresses. Inspect
+    # real syntax for a path lookup without forcing ordinary root builds.
+    tree = piece._tree_for_emit_or_materialize() if ref_path else piece.tree
+    return shell_index_with_root_transparency(tree, phase="build")
 
 
 def _descend_registered_ref(
@@ -521,7 +526,7 @@ def _descend_registered_ref(
     role: str,
 ) -> RefPath:
     candidate_ref = normalize_ref_path(ref_path + (leaf_name,) + leaf_path)
-    shell_index = _registered_shell_index(graph, instance_name)
+    shell_index = _registered_shell_index(graph, instance_name, ref_path=candidate_ref)
     if shell_index is not None:
         shell_index.resolve(candidate_ref).require(
             instance_name=instance_name,
@@ -549,7 +554,7 @@ def _validate_registered_target_site(
     graph: BuilderGraph,
     target: TargetRef,
 ) -> None:
-    shell_index = _registered_shell_index(graph, target.root_instance)
+    shell_index = _registered_shell_index(graph, target.root_instance, ref_path=target.ref_path)
     if shell_index is None:
         return
     shell = shell_index.resolve(target.ref_path).require(

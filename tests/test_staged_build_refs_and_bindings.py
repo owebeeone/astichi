@@ -584,6 +584,36 @@ def test_nested_saved_shells_receive_only_their_addressed_contribution() -> None
         assert (ns["fn"](True), ns["fn"](False)) == (42, 17)
 
 
+@pytest.mark.parametrize("provenance", [False, True])
+@pytest.mark.parametrize("fluent", [False, True])
+def test_reload_before_nested_placement_preserves_address_and_cache_key(
+    monkeypatch: pytest.MonkeyPatch, tmp_path, provenance: bool, fluent: bool
+) -> None:
+    # Exercise the native production placeholder as well as the Python path.
+    monkeypatch.delenv("ASTICHI_LOWER_ENGINE_MATRIX", raising=False)
+    cache = astichi.GeneratedAstCache(tmp_path)
+    for flag, expected in ((1, 42), (2, 17), (1, 42)):
+        first = astichi.build()
+        first.add.Host(_piece(f"def fn():\n if {flag} == 1:\n  astichi_hole(a)\n return 17"))
+        first.add.Child(_piece("astichi_hole(b)"))
+        first.Host.a.add.Child()
+        text = first.build().emit(provenance=provenance)
+        second = astichi.build()
+        second.add.Saved(astichi.compile(text, source_kind="astichi-emitted"))
+        second.add.Leaf(_piece("return 42"))
+        if fluent:
+            second.Saved.Host.Child.b.add.Leaf()
+        else:
+            second.target(
+                root_instance="Saved", ref_path=("Host", "Child"), target_name="b"
+            ).add("Leaf")
+        tree = second.to_executable_ast(cache=cache)
+        assert sum(isinstance(n, ast.Constant) and n.value == 42 for n in ast.walk(tree)) == 1
+        ns = {}
+        exec(compile(tree, "<reloaded>", "exec"), ns)
+        assert ns["fn"]() == expected
+
+
 def test_v3_spine_descendant_ref_paths_survive_stage_boundary() -> None:
     stage1 = astichi.build()
     stage1.add.Root(_piece("astichi_hole(body)\n"))
