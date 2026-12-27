@@ -105,8 +105,10 @@ class Add:
     """Insert ``source`` into ``hole`` of the use or instance at ``target``.
 
     A one-element target names an instance registered in this build. A
-    longer target addresses a use inside a saved assembly by the names on
-    the way to it.
+    longer target addresses a use inside a saved build by the names on
+    the way to it. A saved build also answers to its own name: that
+    name, and every leading part of its root's full address, is its
+    root (S3).
     """
 
     target: tuple[str, ...]

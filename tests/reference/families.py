@@ -189,10 +189,3 @@ def _layers(replaced: tuple[bool, ...], shared: bool, late: bool) -> Assembly:
             where = ("Saved", *path[: index + 1]) if late else (f"L{index}",)
             actions += [Register(f"E{index}", EMPTY), Add(where, "load", f"E{index}")]
     return Assembly(tuple(actions), OUTSIDE, (7,))
-
-
-def everything() -> Iterator[Named]:
-    for name, built, _ in chains():
-        yield name, built
-    yield from writers()
-    yield from defaults()

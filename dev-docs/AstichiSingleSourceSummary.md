@@ -92,13 +92,19 @@ work.
 - [`tests/reference`](../tests/reference) is an independent reference
   for composition. A small model states pieces, requests and builder
   actions with no Astichi import. Its evaluator computes the expected
-  outcome and the ordered owners of every boundary read. The tests
-  render each assembly, run it on both engines and compare values,
-  observed routes, default selections and supply sites. Generated
+  outcome and the ordered owners of every boundary read, and declines
+  to answer what its rules do not cover. The tests render each
+  assembly, run it on both engines and compare outcomes, including the
+  reason of a refusal, then the observed routes, default selections
+  and supply sites by the names of the uses involved. Generated
   families cover chains of renaming owners, nested defaults and a
-  writer beside a reader. Known differences are strict expected
-  failures. Run `python -m tests.reference.survey` for the full report
-  and `ASTICHI_REFERENCE_FULL=1` for every chain in the suite. The
+  writer beside a reader. Each known difference is held to exactly
+  what Astichi does today and names its finding. Run
+  `uv run --with pytest pytest tests/reference -q` for the suite. By
+  default every seventh chain is compared with Astichi, and
+  `ASTICHI_REFERENCE_FULL=1` compares all of them. Run
+  `python -m tests.reference.survey` for the full report. The package
+  docstring says how to add a case and how to clear a difference. The
   rules and the open findings are in Astichi Lean `dev-docs`.
 - `bind_identifier()` and `arg_names=` raise `ValueError` when a request
   selects no declaration, and the whole batch is refused. The one known
@@ -1073,6 +1079,8 @@ Shipped behavior:
 Current materialize behavior that is already in place:
 
 - unresolved `astichi_hole(...)` rejects
+- the materialize gate checks each additive hole in its own insert region, so a
+  nested fill cannot satisfy a separate mandatory hole of the same name
 - unfilled defaulted block holes lower their fallback suite before the
   materialize gate checks selected markers; filled defaulted block holes lower
   to ordinary block-hole anchors and their local insert shells

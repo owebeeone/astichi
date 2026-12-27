@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -3491,17 +3492,14 @@ def materialize_composable(
         tree,
         resolved_arg_names=frozenset(),
     )
-    satisfied_holes = gate_facts.satisfied_holes
     satisfied_param_holes = gate_facts.satisfied_param_holes
-    required_holes = gate_facts.required_holes
     mandatory_holes = [
         port
         for port in gate_demand_ports
         if (
             (
                 port.is_additive_hole_demand()
-                and port.name in required_holes
-                and port.name not in satisfied_holes
+                and port.name in gate_facts.unresolved_holes
             )
             or (
                 port.is_parameter_hole_demand()
@@ -4018,14 +4016,16 @@ class _ElifInsertShellAppender:
 
 
 def _elif_target_names_in_chain(stmt: ast.If) -> tuple[str, ...]:
-    names: list[str] = []
+    return tuple(name for name, _ in _elif_targets_in_chain(stmt))
+
+
+def _elif_targets_in_chain(stmt: ast.If) -> Iterator[tuple[str, ast.expr]]:
     current = stmt
     while len(current.orelse) == 1 and isinstance(current.orelse[0], ast.If):
         current = current.orelse[0]
         name = _extract_elif_hole_name(current.test)
         if name is not None:
-            names.append(name)
-    return tuple(names)
+            yield name, current.test
 
 
 def _replace_targets_in_tree(
@@ -4082,8 +4082,7 @@ def _replace_targets_in_tree(
 
 @dataclass(frozen=True)
 class _MaterializeGateFacts:
-    required_holes: frozenset[str]
-    satisfied_holes: frozenset[str]
+    unresolved_holes: frozenset[str]
     satisfied_param_holes: frozenset[str]
     unresolved_arg_identifiers: tuple[tuple[str, tuple[int, ...]], ...]
     unmatched_block_shells: tuple[tuple[str, int], ...]
@@ -4105,9 +4104,10 @@ def _collect_materialize_gate_facts(
 class _MaterializeGateFactsCollector(ast.NodeVisitor):
     def __init__(self, resolved_arg_names: frozenset[str]) -> None:
         self._resolved_arg_names = resolved_arg_names
-        self._required_holes: set[str] = set()
+        # Match each anchor to its own insert region before reducing to names for diagnostics.
+        self._required_holes: dict[ast.AST, str] = {}
         self._optional_annotation_hole_ids: set[int] = set()
-        self._satisfied_holes: set[str] = set()
+        self._satisfied_holes: set[ast.AST] = set()
         self._satisfied_param_holes: set[str] = set()
         self._unresolved_arg_lines: dict[str, list[int]] = {}
         self._unmatched_block_shells: list[tuple[str, int]] = []
@@ -4126,8 +4126,10 @@ class _MaterializeGateFactsCollector(ast.NodeVisitor):
             for name, lines in sorted(self._unresolved_arg_lines.items())
         )
         return _MaterializeGateFacts(
-            required_holes=frozenset(self._required_holes),
-            satisfied_holes=frozenset(self._satisfied_holes),
+            unresolved_holes=frozenset(
+                name for hole, name in self._required_holes.items()
+                if hole not in self._satisfied_holes
+            ),
             satisfied_param_holes=frozenset(self._satisfied_param_holes),
             unresolved_arg_identifiers=unresolved,
             unmatched_block_shells=tuple(self._unmatched_block_shells),
@@ -4167,12 +4169,14 @@ class _MaterializeGateFactsCollector(ast.NodeVisitor):
 
         hole_name = _extract_expr_hole_name(node)
         if hole_name is not None and id(node) not in self._optional_annotation_hole_ids:
-            self._required_holes.add(hole_name)
+            self._required_holes[node] = hole_name
         elif_name = _extract_elif_hole_name(node)
         if elif_name is not None:
-            self._required_holes.add(elif_name)
+            self._required_holes[node] = elif_name
         if isinstance(node, ast.Call):
-            self._satisfied_holes.update(_call_region_locally_satisfied(node))
+            self._satisfied_holes.update(
+                hole for _, hole in _call_region_satisfied_holes(node)
+            )
 
     def _check_arg_identifier(self, name: str, lineno: int) -> None:
         base, marker = strip_identifier_suffix(name)
@@ -4209,15 +4213,17 @@ class _MaterializeGateFactsCollector(ast.NodeVisitor):
             return
 
         stmt_body = [item for item in body if isinstance(item, ast.stmt)]
-        block_holes: set[str] = set()
+        block_holes: list[tuple[str, ast.expr]] = []
         block_shells: list[tuple[str, int]] = []
-        elif_holes = _elif_targets_in_statement_list(stmt_body)
+        elif_holes: list[tuple[str, ast.expr]] = []
         elif_shells: list[tuple[str, int]] = []
         param_shells: list[tuple[str, int]] = []
         for stmt in stmt_body:
             hole_name = _extract_hole_name(stmt)
-            if hole_name is not None:
-                block_holes.add(hole_name)
+            if hole_name is not None and isinstance(stmt, ast.Expr):
+                block_holes.append((hole_name, stmt.value))
+            if isinstance(stmt, ast.If):
+                elif_holes.extend(_elif_targets_in_chain(stmt))
             block_info = extract_block_insert_shell(stmt, phase="materialize")
             if block_info is not None:
                 block_shells.append(
@@ -4235,15 +4241,21 @@ class _MaterializeGateFactsCollector(ast.NodeVisitor):
                 )
 
         block_shell_names = {name for name, _lineno in block_shells}
-        self._satisfied_holes.update(block_holes & block_shell_names)
+        block_hole_names = {name for name, _ in block_holes}
+        self._satisfied_holes.update(
+            hole for name, hole in block_holes if name in block_shell_names
+        )
         self._unmatched_block_shells.extend(
-            (name, lineno) for name, lineno in block_shells if name not in block_holes
+            (name, lineno) for name, lineno in block_shells if name not in block_hole_names
         )
 
         elif_shell_names = {name for name, _lineno in elif_shells}
-        self._satisfied_holes.update(elif_holes & elif_shell_names)
+        elif_hole_names = {name for name, _ in elif_holes}
+        self._satisfied_holes.update(
+            hole for name, hole in elif_holes if name in elif_shell_names
+        )
         self._unmatched_elif_shells.extend(
-            (name, lineno) for name, lineno in elif_shells if name not in elif_holes
+            (name, lineno) for name, lineno in elif_shells if name not in elif_hole_names
         )
 
         param_holes = _param_holes_in_statement_list(stmt_body)
@@ -4395,42 +4407,24 @@ def _locally_satisfied_hole_names(tree: ast.AST) -> frozenset[str]:
 
 
 def _call_region_locally_satisfied(call: ast.Call) -> frozenset[str]:
+    return frozenset(name for name, _ in _call_region_satisfied_holes(call))
+
+
+def _call_region_satisfied_holes(call: ast.Call) -> Iterator[tuple[str, ast.expr]]:
     """Hole anchor + sibling insert pairs in call arg/kwarg lists."""
-    holes: set[str] = set()
+    holes: list[tuple[str, ast.expr]] = []
     inserts: set[str] = set()
-    for arg in call.args:
+    values = [arg.value if isinstance(arg, ast.Starred) else arg for arg in call.args]
+    values.extend(keyword.value for keyword in call.keywords if keyword.arg is None)
+    for arg in values:
         name = _extract_expr_hole_name(arg)
         if name is not None:
-            holes.add(name)
-            continue
-        if isinstance(arg, ast.Starred):
-            name = _extract_expr_hole_name(arg.value)
-            if name is not None:
-                holes.add(name)
-                continue
-            if isinstance(arg.value, ast.Call) and _is_expression_insert_call(arg.value):
-                target = _insert_target_name(arg.value)
-                if target is not None:
-                    inserts.add(target)
-            continue
-        if isinstance(arg, ast.Call) and _is_expression_insert_call(arg):
+            holes.append((name, arg))
+        elif isinstance(arg, ast.Call) and _is_expression_insert_call(arg):
             target = _insert_target_name(arg)
             if target is not None:
                 inserts.add(target)
-    for keyword in call.keywords:
-        if keyword.arg is None:
-            name = _extract_expr_hole_name(keyword.value)
-            if name is not None:
-                holes.add(name)
-                continue
-            if (
-                isinstance(keyword.value, ast.Call)
-                and _is_expression_insert_call(keyword.value)
-            ):
-                target = _insert_target_name(keyword.value)
-                if target is not None:
-                    inserts.add(target)
-    return frozenset(holes & inserts)
+    return ((name, hole) for name, hole in holes if name in inserts)
 
 
 def _locally_satisfied_param_hole_names(tree: ast.AST) -> frozenset[str]:

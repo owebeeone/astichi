@@ -1,17 +1,19 @@
 """Turn the facts into Astichi source and builder calls, and run the result.
 
 This is the only side that imports Astichi. It must not influence what
-the evaluator expects.
+the evaluator expects: every address and request is sent as written.
 """
 
 from __future__ import annotations
 
 import ast
+import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import astichi
+from astichi.lower_engine.native import requested_lower_engine
 
-from .evaluate import Outcome, RefusedAtBind, RefusedAtBuild, Returned, UnboundLocal
 from .model import (
     Add,
     Assembly,
@@ -30,13 +32,80 @@ from .model import (
     Save,
     Write,
 )
+from .outcomes import (
+    ConflictingDemands,
+    Outcome,
+    Reason,
+    RefusedAtBind,
+    RefusedAtBuild,
+    RequestRefused,
+    Returned,
+    UnboundLocal,
+    NoSuchHole,
+    NoSuchInstance,
+    NoSuchUse,
+    Unexpected,
+    UnfilledHole,
+    UnresolvedDemand,
+)
+
+# What Astichi says when it refuses, and the reason the rules have for it.
+# A message that is not listed is no refusal the rules know: it is unexpected.
+REFUSALS: tuple[tuple[str, type[Reason]], ...] = (
+    ("slot named", RequestRefused),
+    ("cannot re-bind", RequestRefused),
+    ("ambiguous sequential binding", RequestRefused),
+    ("no declaration accepts the binding", RequestRefused),
+    ("unknown target site", NoSuchHole),
+    ("unknown descendant path", NoSuchUse),
+    ("unknown builder instance", NoSuchInstance),
+    ("unknown source instance", NoSuchInstance),
+    ("mandatory holes remain unresolved", UnfilledHole),
+    ("unresolved boundary identifier demands", UnresolvedDemand),
+    ("incompatible demand-port declarations", ConflictingDemands),
+)
+_UNBOUND = re.compile(r"local variable '(?P<name>\w+?)(__astichi_scoped_\d+)?'")
+
+
+class NotOneFunction(Exception):
+    """The built module does not define exactly one function to call."""
+
+
+class Stopped(Exception):
+    """Astichi raised while the renderer was inside one of its calls."""
+
+    def __init__(self, stage: Stage, error: Exception) -> None:
+        super().__init__(f"{stage.name}: {type(error).__name__}: {error}")
+        self.stage = stage
+        self.error = error
 
 
 @dataclass(frozen=True)
-class Unexpected:
-    """Astichi did something the model has no outcome for."""
+class Stage:
+    """A step of the replay, and what a refusal there is called."""
 
-    error: str
+    name: str
+    refused: Callable[[Reason], Outcome] | None = None
+
+    def call[T](self, action: Callable[[], T]) -> T:
+        """Run one Astichi call. Only what Astichi raises is caught here."""
+        try:
+            return action()
+        except Exception as error:  # noqa: BLE001
+            raise Stopped(self, error) from error
+
+    def outcome(self, error: Exception) -> Outcome | Unexpected:
+        text = str(error)
+        if self.refused is not None and isinstance(error, (ValueError, AttributeError)):
+            for words, reason in REFUSALS:
+                if words in text:
+                    return self.refused(reason(text))
+        return Unexpected(type(error), f"{self.name}: {text}")
+
+
+COMPILE = Stage("compile")
+BIND = Stage("bind", RefusedAtBind)
+BUILD = Stage("build", RefusedAtBuild)
 
 
 def expression(expr: Expr) -> str:
@@ -87,53 +156,58 @@ def source(piece: Piece) -> str:
 
 @dataclass
 class Rendering:
-    """Replays the builder actions against Astichi."""
+    """Replays the builder actions against Astichi, each exactly as written."""
 
     assembly: Assembly
     compiled: dict[int, object] = field(default_factory=dict)
-    # The address of the saved root, when the only instance is a saved build.
-    root: tuple[str, ...] | None = None
 
     def piece(self, piece: Piece) -> object:
         """One composable per piece object, so a shared piece is shared here too."""
         if id(piece) not in self.compiled:
-            composable = astichi.compile(source(piece))
+            composable = COMPILE.call(lambda: astichi.compile(source(piece)))
             for request in piece.requests:
-                composable = composable.bind_identifier(**dict(request))
+                composable = BIND.call(
+                    lambda made=composable, asked=request: made.bind_identifier(**dict(asked))
+                )
             self.compiled[id(piece)] = composable
         return self.compiled[id(piece)]
+
+    def pieces(self) -> None:
+        """Compile and bind every registered piece, in registration order."""
+        for action in self.assembly.actions:
+            if isinstance(action, Register):
+                self.piece(action.piece)
 
     def builder(self) -> object:
         """The final builder, with every action applied but not yet built."""
         builder = astichi.build()
-        names: list[str] = []
-        sources: set[str] = set()
         for action in self.assembly.actions:
             if isinstance(action, Register):
-                getattr(builder.add, action.name)(self.piece(action.piece))
-                names.append(action.name)
+                BUILD.call(
+                    lambda made=builder, a=action: getattr(made.add, a.name)(self.piece(a.piece))
+                )
             elif isinstance(action, Add):
-                target = action.target
-                if target == self.root and len(target) > 2:
-                    # A root saved more than once is addressed through its outermost name.
-                    target = target[:1]
-                handle = builder
-                for part in target:
-                    handle = getattr(handle, part)
-                options: dict[str, object] = {"order": action.order}
-                if action.request:
-                    options["arg_names"] = dict(action.request)
-                getattr(getattr(handle, action.hole).add, action.source)(**options)
-                sources.add(action.source)
+                BUILD.call(lambda made=builder, a=action: self.add(made, a))
             else:
                 assert isinstance(action, Save)
-                (top,) = [name for name in names if name not in sources]
-                inner = self.root if self.root is not None and top == self.root[0] else (top,)
-                saved = builder.build()
+                saved = BUILD.call(builder.build)
                 builder = astichi.build()
-                getattr(builder.add, action.name)(saved)
-                names, sources, self.root = [action.name], set(), (action.name, *inner)
+                BUILD.call(lambda made=builder, a=action, s=saved: getattr(made.add, a.name)(s))
         return builder
+
+    @staticmethod
+    def add(builder: object, action: Add) -> None:
+        handle = builder
+        for part in action.target:
+            handle = getattr(handle, part)
+        options: dict[str, object] = {"order": action.order}
+        if action.request:
+            options["arg_names"] = dict(action.request)
+        getattr(getattr(handle, action.hole).add, action.source)(**options)
+
+    def built(self) -> object:
+        builder = self.builder()
+        return BUILD.call(builder.build)
 
 
 def call(tree: ast.Module, assembly: Assembly) -> Outcome | Unexpected:
@@ -141,30 +215,35 @@ def call(tree: ast.Module, assembly: Assembly) -> Outcome | Unexpected:
     exec(compile(tree, "<reference>", "exec"), namespace)  # noqa: S102
     functions = [v for k, v in namespace.items() if callable(v) and not k.startswith("__")]
     if len(functions) != 1:
-        return Unexpected(f"{len(functions)} functions")
+        return Unexpected(NotOneFunction, f"{len(functions)} functions")
     try:
         return Returned(functions[0](*assembly.arguments))
     except UnboundLocalError as error:
-        return UnboundLocal(str(error))
+        # Astichi may have given the local a suffix. The symbol is what is compared.
+        named = _UNBOUND.search(str(error))
+        if named is None:
+            raise
+        return UnboundLocal(named["name"])
     except Exception as error:  # noqa: BLE001
-        return Unexpected(f"{type(error).__name__}: {error}")
+        return Unexpected(type(error), str(error))
 
 
 def run(assembly: Assembly, *, cache: object | None = None) -> Outcome | Unexpected:
-    """What Astichi does with the assembly, in the model's terms."""
+    """What Astichi does with the assembly, in the model's terms.
+
+    Only what Astichi raises inside its own calls becomes an outcome. A
+    wrong engine name and any error of this module's own are raised.
+    """
+    requested_lower_engine()
     rendering = Rendering(assembly)
     try:
-        for action in assembly.actions:
-            if isinstance(action, Register):
-                rendering.piece(action.piece)
-    except ValueError as error:
-        return RefusedAtBind(str(error))
-    try:
-        builder = rendering.builder()
-        tree = (
-            builder.build().to_executable_ast() if cache is None
-            else builder.to_executable_ast(cache=cache)
-        )
-    except ValueError as error:
-        return RefusedAtBuild(str(error))
+        rendering.pieces()
+        if cache is None:
+            composed = rendering.built()
+            tree = BUILD.call(composed.to_executable_ast)
+        else:
+            builder = rendering.builder()
+            tree = BUILD.call(lambda: builder.to_executable_ast(cache=cache))
+    except Stopped as stopped:
+        return stopped.stage.outcome(stopped.error)
     return call(tree, assembly)

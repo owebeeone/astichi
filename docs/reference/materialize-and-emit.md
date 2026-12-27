@@ -140,6 +140,8 @@ It **requires**:
 - **legal** shape for the target  
 
 On violation it **raises**; it never returns a value that violates the contract.
+A required hole must be filled at its own insertion site. Filling a nested
+hole of the same name does not satisfy it.
 
 Native compilation can defer parsing the Python AST. Materialization resolves
 the deferred template before using AST-based paths; its private placeholder is

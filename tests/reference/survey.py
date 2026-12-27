@@ -1,7 +1,10 @@
 """Run families of assemblies against Astichi, report and reduce differences.
 
 Run ``python -m tests.reference.survey`` from the Astichi root for the
-full report on the engine that ``ASTICHI_LOWER_ENGINE`` selects.
+full report. It runs on the engine that ``ASTICHI_LOWER_ENGINE`` selects
+(``auto`` when unset). The first line gives what was asked for and the
+engine that ran. It takes about half a minute and prints nothing until
+the first family is done.
 """
 
 from __future__ import annotations
@@ -10,9 +13,10 @@ from collections import Counter
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field, replace
 
-from .evaluate import Invalid, OutsideScope, Outcome, evaluate
+from .evaluate import OutsideScope, evaluate
 from .model import Add, Assembly, Function, Hole, If, Item, Piece, Register, Save
-from .render import Unexpected, run
+from .outcomes import Invalid, Outcome, Unexpected
+from .render import run
 
 
 @dataclass(frozen=True)
@@ -23,8 +27,26 @@ class Difference:
     actual: Outcome | Unexpected
 
     @property
-    def kind(self) -> tuple[str, str]:
-        return type(self.expected).__name__, type(self.actual).__name__
+    def kind(self) -> tuple[Outcome, Outcome | Unexpected]:
+        """What makes two differences the same one: both outcomes, as compared.
+
+        That includes the returned values, the reason of a refusal and the
+        unbound symbol, so a reduction cannot drift to another defect.
+        """
+        return self.expected, self.actual
+
+    @property
+    def shape(self) -> tuple[str, str]:
+        return _shape(self.expected), _shape(self.actual)
+
+
+def _shape(outcome: Outcome | Unexpected) -> str:
+    """The kind of an outcome without its values, for the summary counts."""
+    name = type(outcome).__name__
+    reason = getattr(outcome, "reason", None)
+    if isinstance(outcome, Unexpected):
+        return f"{name} {outcome.kind.__name__}"
+    return f"{name} {type(reason).__name__}" if reason is not None and not isinstance(reason, str) else name
 
 
 @dataclass
@@ -38,7 +60,7 @@ class Report:
 
     def lines(self) -> list[str]:
         checked = sum(self.agreed.values()) + len(self.differences)
-        mistakes = Counter(type(d.actual).__name__ for d in self.invalid)
+        mistakes = Counter(_shape(d.actual) for d in self.invalid)
         out = [
             f"generated {self.generated}, outside the model {self.outside}, checked {checked}",
             f"invalid by the rules: {len(self.invalid)}"
@@ -46,7 +68,7 @@ class Report:
             "agreed: " + ", ".join(f"{kind} {count}" for kind, count in sorted(self.agreed.items())),
             f"differences: {len(self.differences)}",
         ]
-        kinds = Counter(d.kind for d in self.differences)
+        kinds = Counter(d.shape for d in self.differences)
         out += [f"  expected {e}, Astichi {a}: {count}" for (e, a), count in sorted(kinds.items())]
         return out
 
@@ -57,10 +79,7 @@ def compare(name: str, assembly: Assembly) -> Difference | Outcome | None:
         expected = evaluate(assembly).outcome
     except OutsideScope:
         return None
-    try:
-        actual = run(assembly)
-    except Exception as error:  # noqa: BLE001
-        actual = Unexpected(f"{type(error).__name__}: {error}")
+    actual = run(assembly)
     return expected if actual == expected else Difference(name, assembly, expected, actual)
 
 
@@ -76,7 +95,7 @@ def survey(family: Iterable[tuple[str, Assembly]]) -> Report:
         elif isinstance(result, Difference):
             report.differences.append(result)
         else:
-            report.agreed[type(result).__name__] += 1
+            report.agreed[_shape(result)] += 1
     return report
 
 
@@ -99,10 +118,18 @@ def _smaller(assembly: Assembly) -> Iterator[Assembly]:
     """Assemblies with one action, one request or one item removed."""
     actions = assembly.actions
     for index, action in enumerate(actions):
-        if isinstance(action, (Add, Save)):
-            yield replace(assembly, actions=actions[:index] + actions[index + 1:])
+        rest = actions[:index] + actions[index + 1:]
+        if isinstance(action, Add):
+            # An edge goes together with a source that nothing else mentions.
+            used = {name for a in rest if isinstance(a, Add) for name in (a.source, *a.target)}
+            yield replace(assembly, actions=tuple(
+                a for a in rest
+                if not (isinstance(a, Register) and a.name == action.source and a.name not in used)
+            ))
+        elif isinstance(action, Save):
+            yield replace(assembly, actions=rest)
         elif not any(isinstance(a, Add) and action.name in (a.source, *a.target) for a in actions):
-            yield replace(assembly, actions=actions[:index] + actions[index + 1:])
+            yield replace(assembly, actions=rest)
     # Splice out an instance: what was inserted into it goes where it went.
     for index, action in enumerate(actions):
         if not isinstance(action, Add) or len(action.target) != 1:
@@ -129,7 +156,7 @@ def _smaller(assembly: Assembly) -> Iterator[Assembly]:
 
 
 def reduce(difference: Difference) -> Difference:
-    """Shrink a failing assembly while the same kind of difference persists."""
+    """Shrink a failing assembly while both outcomes stay exactly what they were."""
     current = difference
     shrinking = True
     while shrinking:
@@ -143,18 +170,18 @@ def reduce(difference: Difference) -> Difference:
 
 
 def describe(assembly: Assembly) -> list[str]:
-    """A replayable account of an assembly: its pieces as source, then its actions."""
+    """A replayable account of an assembly: outside values, pieces, actions, call."""
     from .render import source
 
-    out: list[str] = []
+    out = ["  outside: " + ", ".join(f"{k} = {v}" for k, v in assembly.outside.items())]
     names: dict[int, str] = {}
     for action in assembly.actions:
         if isinstance(action, Register):
             first = names.setdefault(id(action.piece), action.name)
             if first == action.name:
                 text = source(action.piece).rstrip().replace("\n", "\n      ")
-                requests = "".join(f".bind({dict(r)})" for r in action.piece.requests)
-                out.append(f"  {action.name}: {text}{'  ' + requests if requests else ''}")
+                out.append(f"  {action.name}: {text}")
+                out += [f"      then bind {dict(r)}" for r in action.piece.requests]
             else:
                 out.append(f"  {action.name}: the same bound piece as {first}")
         elif isinstance(action, Add):
@@ -168,8 +195,12 @@ def describe(assembly: Assembly) -> list[str]:
 
 
 def main() -> None:
+    from astichi.lower_engine.native import select_effective_lower_engine
+
     from . import families
 
+    engine = select_effective_lower_engine()
+    print(f"lower engine: asked for {engine.requested_engine}, ran {engine.selected_engine}")
     for title, family in (
         ("Family A, chains of renaming owners", ((n, a) for n, a, _ in families.chains())),
         ("Family B, a writer and a reader of one spelling", families.writers()),
@@ -179,13 +210,13 @@ def main() -> None:
         print(title)
         for line in report.lines():
             print("  " + line)
-        seen: set[tuple[str, str]] = set()
+        seen: set[tuple[Outcome, Outcome | Unexpected]] = set()
         for difference in report.differences:
             if difference.kind in seen:
                 continue
             seen.add(difference.kind)
             smallest = reduce(difference)
-            print(f"  smallest of its kind, from {difference.name!r}:")
+            print(f"  smallest with these outcomes, from {difference.name!r}:")
             print(f"    rules give {smallest.expected}, Astichi gives {smallest.actual}")
             for line in describe(smallest.assembly):
                 print("  " + line)

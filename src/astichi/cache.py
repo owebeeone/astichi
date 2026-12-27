@@ -29,7 +29,8 @@ from astichi.identifier_supply import IdentifierSupply, Supplies, shell_supplies
 from astichi.model.basic import BasicComposable
 
 _CACHE_FORMAT_VERSION = 1
-_AST_CACHE_SCHEMA_VERSION = 1
+# Prior executable snapshots could contain a silently skipped required hole.
+_AST_CACHE_SCHEMA_VERSION = 2
 _CACHE_FILE_SUFFIX = ".astichi-ast.pickle"
 
 
